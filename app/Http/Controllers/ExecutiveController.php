@@ -144,28 +144,15 @@ class ExecutiveController extends Controller
 
         $financialRecords = [];
         if (\Illuminate\Support\Facades\Schema::hasTable('financial_records')) {
-            $financialRecords = FinancialRecord::with('uploader.role')
+            $query = FinancialRecord::with('uploader.role');
+            if (\Illuminate\Support\Facades\Schema::hasColumn('financial_records', 'school_year')) {
+                $query->orderByRaw("COALESCE(school_year, '') DESC");
+            }
+            $financialRecords = $query
                 ->latest()
                 ->take(6)
                 ->get()
-                ->map(function ($rec) {
-                    return [
-                        'id' => (string) $rec->id,
-                        'title' => $rec->title,
-                        'file_name' => $rec->file_name,
-                        'file_url' => $rec->file_url,
-                        'public_id' => $rec->public_id,
-                        'resource_type' => $rec->resource_type,
-                        'file_size' => $rec->file_size,
-                        'uploader' => $rec->uploader ? [
-                            'id' => (string) $rec->uploader->id,
-                            'name' => $rec->uploader->full_name,
-                            'role' => $rec->uploader->role->role_name ?? 'Officer',
-                        ] : null,
-                        'created_at' => $rec->created_at ? $rec->created_at->toISOString() : null,
-                        'formatted_date' => $rec->created_at ? $rec->created_at->format('M d, Y') : null,
-                    ];
-                });
+                ->map(fn ($rec) => $rec->toTransparencyArray());
         }
 
         $myPendingCount = Article::where('user_id', $user->id)
@@ -302,7 +289,7 @@ class ExecutiveController extends Controller
                 ->get()
                 ->map(function ($article) {
                     $authorAvatar = $article->user?->avatar_url ?? ($article->user?->avatar ? asset($article->user->avatar) : asset('images/member-placeholder.svg'));
-                    $isArchived = (bool) ($article->is_archived || strtolower((string) $article->status) === 'archived');
+                    $isArchived = $article->isEffectivelyArchived();
                     return [
                         'id' => (int) $article->id,
                         'title' => $article->title,
@@ -341,6 +328,8 @@ class ExecutiveController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -358,6 +347,8 @@ class ExecutiveController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -392,6 +383,8 @@ class ExecutiveController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -408,6 +401,8 @@ class ExecutiveController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -788,30 +783,159 @@ class ExecutiveController extends Controller
         $this->authorizeAuditorOrTreasurer($request);
         $records = [];
         if (\Illuminate\Support\Facades\Schema::hasTable('financial_records')) {
-            $records = FinancialRecord::with('uploader.role')->latest()->get()->map(function ($rec) {
-                return [
-                    'id' => (string) $rec->id,
-                    'title' => $rec->title,
-                    'file_name' => $rec->file_name,
-                    'file_url' => $rec->file_url,
-                    'public_id' => $rec->public_id,
-                    'resource_type' => $rec->resource_type,
-                    'file_size' => $rec->file_size,
-                    'uploader' => $rec->uploader ? [
-                        'id' => (string) $rec->uploader->id,
-                        'name' => $rec->uploader->full_name,
-                        'role' => $rec->uploader->role->role_name ?? 'Officer',
-                        'avatar_url' => $rec->uploader->avatar_url,
-                    ] : null,
-                    'created_at' => $rec->created_at ? $rec->created_at->toISOString() : null,
-                    'formatted_date' => $rec->created_at ? $rec->created_at->format('M d, Y h:i A') : null,
-                ];
-            });
+            $query = FinancialRecord::with('uploader.role');
+            if (\Illuminate\Support\Facades\Schema::hasColumn('financial_records', 'school_year')) {
+                $query->orderByRaw("COALESCE(school_year, '') DESC");
+            }
+            $records = $query
+                ->latest()
+                ->get()
+                ->map(fn ($rec) => $rec->toTransparencyArray());
         }
         if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
             return response()->json(['status' => 'ok', 'records' => $records]);
         }
         return view('executive.transparency', compact('records'));
+    }
+
+    /**
+     * Validate and normalize a School Year Google Docs transparency submission.
+     *
+     * @return array{school_year: string, title: string, parsed: array}|JsonResponse
+     */
+    protected function validateTransparencyInput(Request $request, ?int $ignoreId = null)
+    {
+        $validated = $request->validate([
+            'school_year' => ['required', 'string', 'max:20'],
+            'title' => ['nullable', 'string', 'max:255'],
+            'google_doc_url' => ['required', 'string', 'max:2048'],
+        ]);
+
+        $schoolYear = FinancialRecord::normalizeSchoolYear($validated['school_year']);
+        if (! $schoolYear) {
+            return response()->json([
+                'message' => 'Please enter a valid consecutive School Year starting from 2024 (e.g. 2024-2025 or 2026-2027).',
+                'errors' => ['school_year' => ['Please enter a valid consecutive School Year starting from 2024 (e.g. 2024-2025 or 2026-2027).']],
+            ], 422);
+        }
+
+        $parsed = FinancialRecord::parseGoogleDocUrl($validated['google_doc_url']);
+        if (! $parsed) {
+            return response()->json([
+                'message' => 'Only valid Google Docs document links (https://docs.google.com/document/d/...) are accepted.',
+                'errors' => ['google_doc_url' => ['Only valid Google Docs document links (https://docs.google.com/document/d/...) are accepted.']],
+            ], 422);
+        }
+
+        $duplicateQuery = FinancialRecord::where('school_year', $schoolYear);
+        if ($ignoreId !== null) {
+            $duplicateQuery->where('id', '!=', $ignoreId);
+        }
+
+        if ($duplicateQuery->exists()) {
+            return response()->json([
+                'message' => "A Google Docs transparency record already exists for S.Y. {$schoolYear}. Please edit or replace the existing document instead.",
+                'errors' => ['school_year' => ["Only one Google Docs document per School Year is allowed (S.Y. {$schoolYear} already exists)."]],
+            ], 422);
+        }
+
+        $title = trim((string) ($validated['title'] ?? ''));
+        if ($title === '') {
+            $title = "S.Y. {$schoolYear} Financial Transparency Report";
+        }
+
+        return [
+            'school_year' => $schoolYear,
+            'title' => $title,
+            'parsed' => $parsed,
+        ];
+    }
+
+    public function storeTransparency(Request $request): JsonResponse
+    {
+        $this->authorizeAuditorOrTreasurer($request);
+
+        $validatedOrError = $this->validateTransparencyInput($request);
+        if ($validatedOrError instanceof JsonResponse) {
+            return $validatedOrError;
+        }
+
+        $parsed = $validatedOrError['parsed'];
+        $schoolYear = $validatedOrError['school_year'];
+        $user = $request->user() ?? Auth::user();
+
+        $record = FinancialRecord::create([
+            'uploader_id' => $user?->id,
+            'title' => $validatedOrError['title'],
+            'school_year' => $schoolYear,
+            'file_name' => "The Lens Financial Transparency (S.Y. {$schoolYear})",
+            'file_url' => $parsed['canonical_url'],
+            'public_id' => $parsed['doc_id'],
+            'resource_type' => 'google_doc',
+        ]);
+
+        $record->load('uploader.role');
+        Cache::forget('public_transparency_records');
+        $this->logActivity('uploaded financial record', $record, $user?->id);
+
+        return response()->json([
+            'status' => 'ok',
+            'message' => "Google Docs transparency record for S.Y. {$schoolYear} saved and synced.",
+            'record' => $record->toTransparencyArray(),
+        ], 201);
+    }
+
+    public function updateTransparency(Request $request, $id): JsonResponse
+    {
+        $this->authorizeAuditorOrTreasurer($request);
+
+        $record = FinancialRecord::findOrFail((int) $id);
+        $validatedOrError = $this->validateTransparencyInput($request, (int) $record->id);
+        if ($validatedOrError instanceof JsonResponse) {
+            return $validatedOrError;
+        }
+
+        $parsed = $validatedOrError['parsed'];
+        $schoolYear = $validatedOrError['school_year'];
+        $user = $request->user() ?? Auth::user();
+
+        $record->update([
+            'uploader_id' => $user?->id ?? $record->uploader_id,
+            'title' => $validatedOrError['title'],
+            'school_year' => $schoolYear,
+            'file_name' => "The Lens Financial Transparency (S.Y. {$schoolYear})",
+            'file_url' => $parsed['canonical_url'],
+            'public_id' => $parsed['doc_id'],
+            'resource_type' => 'google_doc',
+        ]);
+
+        $record->load('uploader.role');
+        Cache::forget('public_transparency_records');
+        $this->logActivity('updated financial record', $record, $user?->id);
+
+        return response()->json([
+            'status' => 'ok',
+            'message' => "Google Docs transparency record for S.Y. {$schoolYear} updated.",
+            'record' => $record->toTransparencyArray(),
+        ]);
+    }
+
+    public function destroyTransparency(Request $request, $id): JsonResponse
+    {
+        $this->authorizeAuditorOrTreasurer($request);
+
+        $record = FinancialRecord::findOrFail((int) $id);
+        $user = $request->user() ?? Auth::user();
+        $schoolYear = $record->school_year ?: $record->title;
+
+        $this->logActivity('deleted financial record', $record, $user?->id);
+        $record->delete();
+        Cache::forget('public_transparency_records');
+
+        return response()->json([
+            'status' => 'ok',
+            'message' => "Financial transparency record ({$schoolYear}) removed.",
+        ]);
     }
 
     public function feedbackInbox(Request $request, \App\Services\FeedbackService $feedbackService)

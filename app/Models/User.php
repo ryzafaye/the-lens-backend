@@ -14,6 +14,16 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
+    protected static function booted(): void
+    {
+        $flushPublicDirectory = static function (): void {
+            app(\App\Services\PublicationOfficerService::class)->clearCache();
+        };
+
+        static::saved($flushPublicDirectory);
+        static::deleted($flushPublicDirectory);
+    }
+
     /**
      * The relationships that should always be eager loaded.
      *

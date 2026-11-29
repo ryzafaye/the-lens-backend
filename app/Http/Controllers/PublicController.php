@@ -28,8 +28,11 @@ class PublicController extends Controller
         'excerpt',
         'category_id',
         'user_id',
+        'status',
+        'is_archived',
         'published_at',
         'views',
+        'likes',
         'shares',
         'created_at',
     ];
@@ -50,8 +53,7 @@ class PublicController extends Controller
                 'category:id,name,slug'
             ])
             ->select(self::LIST_COLUMNS)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at');
 
             $featuredArticle = (clone $baseQuery)->first();
@@ -81,8 +83,7 @@ class PublicController extends Controller
                 ])
                 ->select(self::LIST_COLUMNS)
                 ->whereIn('category_id', $categoryIds)
-                ->whereRaw('LOWER(status) = ?', ['published'])
-                ->where('is_archived', false)
+                ->publicActive()
                 ->latest('published_at')
                 ->get()
                 ->groupBy('category_id');
@@ -115,8 +116,7 @@ class PublicController extends Controller
                 'category:id,name,slug'
             ])
             ->select(self::LIST_COLUMNS)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at');
 
             $featuredArticle = (clone $baseQuery)->first();
@@ -146,8 +146,7 @@ class PublicController extends Controller
                 ])
                 ->select(self::LIST_COLUMNS)
                 ->whereIn('category_id', $categoryIds)
-                ->whereRaw('LOWER(status) = ?', ['published'])
-                ->where('is_archived', false)
+                ->publicActive()
                 ->latest('published_at')
                 ->get()
                 ->groupBy('category_id');
@@ -162,8 +161,8 @@ class PublicController extends Controller
                     return null;
                 }
                 $text = !empty($article->content) ? $article->content : ($article->excerpt ?? '');
-                $words = str_word_count(strip_tags($text));
-                $readMinutes = max(1, (int) ceil(($words > 100 ? $words : $words * 4) / 200));
+                $words = str_word_count(trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+                $readMinutes = max(1, (int) ceil($words / 200));
                 $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->user->full_name ?? null;
@@ -182,6 +181,7 @@ class PublicController extends Controller
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorUrl,
                     'views' => $article->views,
+                    'likes' => (int) ($article->likes ?? 0),
                     'shares' => $article->shares,
                     'readMinutes' => $readMinutes,
                 ];
@@ -212,10 +212,41 @@ class PublicController extends Controller
     }
 
     /**
-     * JSON API endpoint for article archives with filters.
-     * Mirrors the query logic prepared in archives() but returns a JSON payload.
+     * Shared list item formatter for public article feeds.
      */
-    public function apiArchives(Request $request): JsonResponse
+    protected function formatArticleListItem(Article $article): array
+    {
+        $words = str_word_count(trim(html_entity_decode(strip_tags($article->content ?? $article->excerpt ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        $readMinutes = max(1, (int) ceil($words / 200));
+        $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+        $categoryName = $article->category->name ?? null;
+        $authorName = $article->user->full_name ?? null;
+        $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
+
+        return [
+            'id' => $article->id,
+            'slug' => $article->slug,
+            'url' => '/article/' . $article->slug,
+            'imageUrl' => $imageUrl,
+            'title' => $article->title,
+            'category' => $categoryName,
+            'publishedAt' => $article->published_at ? $article->published_at->format('M d, Y') : $article->created_at->format('M d, Y'),
+            'excerpt' => $article->excerpt,
+            'author' => $authorName,
+            'authorId' => $article->user_id,
+            'authorUrl' => $authorUrl,
+            'views' => $article->views,
+            'likes' => (int) ($article->likes ?? 0),
+            'shares' => $article->shares,
+            'readMinutes' => $readMinutes,
+            'isArchived' => $article->isEffectivelyArchived(),
+        ];
+    }
+
+    /**
+     * Shared search/category/date/sort filter & pagination builder for list endpoints.
+     */
+    protected function buildFilteredArticlesResponse(Request $request, $baseQuery, string $basePath): JsonResponse
     {
         $categoryParam = (string) $request->query('category', 'All');
         $queryParam = trim((string) $request->query('q', ''));
@@ -223,9 +254,7 @@ class PublicController extends Controller
         $dateType = (string) $request->query('dateType', 'any');
         $dateValue = (string) $request->query('dateValue', '');
 
-        $articlesQuery = Article::with(['coverImage', 'user.role', 'category'])
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false);
+        $articlesQuery = (clone $baseQuery)->with(['coverImage', 'user.role', 'category']);
 
         if ($categoryParam !== 'All' && !empty($categoryParam)) {
             $articlesQuery->whereHas('category', function ($q) use ($categoryParam) {
@@ -240,7 +269,8 @@ class PublicController extends Controller
                 $q->whereRaw('LOWER(title) LIKE ?', ["%{$lower}%"])
                   ->orWhereRaw('LOWER(excerpt) LIKE ?', ["%{$lower}%"])
                   ->orWhereRaw('LOWER(content) LIKE ?', ["%{$lower}%"])
-                  ->orWhereHas('user', fn ($u) => $u->whereRaw('LOWER(full_name) LIKE ?', ["%{$lower}%"]));
+                  ->orWhereHas('user', fn ($u) => $u->whereRaw('LOWER(full_name) LIKE ?', ["%{$lower}%"]))
+                  ->orWhereHas('category', fn ($c) => $c->whereRaw('LOWER(name) LIKE ?', ["%{$lower}%"]));
             });
         }
 
@@ -262,37 +292,11 @@ class PublicController extends Controller
         $articles = $articlesQuery->paginate(12)->withQueryString();
         $categories = Category::select(['id', 'name', 'slug'])->get();
 
-        $shapeArticle = function (Article $article) {
-            $words = str_word_count(strip_tags($article->content ?? $article->excerpt ?? ''));
-            $readMinutes = max(1, (int) ceil(($words > 100 ? $words : $words * 4) / 200));
-            $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
-            $categoryName = $article->category->name ?? null;
-            $authorName = $article->user->full_name ?? null;
-            $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
-
-            return [
-                'id' => $article->id,
-                'slug' => $article->slug,
-                'url' => '/article/' . $article->slug,
-                'imageUrl' => $imageUrl,
-                'title' => $article->title,
-                'category' => $categoryName,
-                'publishedAt' => $article->published_at ? $article->published_at->format('M d, Y') : $article->created_at->format('M d, Y'),
-                'excerpt' => $article->excerpt,
-                'author' => $authorName,
-                'authorId' => $article->user_id,
-                'authorUrl' => $authorUrl,
-                'views' => $article->views,
-                'shares' => $article->shares,
-                'readMinutes' => $readMinutes,
-            ];
-        };
-
-        $pagination = $articles->linkCollection()->map(function ($link) {
+        $pagination = $articles->linkCollection()->map(function ($link) use ($basePath) {
             $url = null;
             if ($link['url']) {
                 $parsed = parse_url($link['url']);
-                $url = '/archives' . (!empty($parsed['query']) ? '?' . $parsed['query'] : '');
+                $url = $basePath . (!empty($parsed['query']) ? '?' . $parsed['query'] : '');
             }
             return [
                 'url' => $url,
@@ -301,24 +305,85 @@ class PublicController extends Controller
             ];
         })->values();
 
-        $props = [
-            'articles' => $articles->map($shapeArticle)->values(),
-            'pagination' => $pagination,
-            'categories' => $categories,
-            'filters' => [
-                'query' => $queryParam,
-                'category' => $categoryParam,
-                'sort' => $sortBy,
-                'dateType' => $dateType,
-                'dateValue' => $dateValue,
-            ],
-            'total' => $articles->total(),
-        ];
-
         return response()->json([
-            'props' => $props,
+            'props' => [
+                'articles' => $articles->map(fn (Article $a) => $this->formatArticleListItem($a))->values(),
+                'pagination' => $pagination,
+                'categories' => $categories,
+                'filters' => [
+                    'query' => $queryParam,
+                    'category' => $categoryParam,
+                    'sort' => $sortBy,
+                    'dateType' => $dateType,
+                    'dateValue' => $dateValue,
+                ],
+                'total' => $articles->total(),
+            ],
             'shared' => new \stdClass(),
         ]);
+    }
+
+    /**
+     * JSON API endpoint for global public search across active (non-archived) articles.
+     */
+    public function apiSearch(Request $request): JsonResponse
+    {
+        return $this->buildFilteredArticlesResponse($request, Article::query()->publicActive(), '/search');
+    }
+
+    /**
+     * JSON API endpoint for resolving visitor-saved favorite articles without requiring login.
+     */
+    public function apiFavorites(Request $request): JsonResponse
+    {
+        $rawIds = $request->input('ids', $request->query('ids', []));
+        if (is_string($rawIds)) {
+            $rawIds = array_filter(array_map('trim', explode(',', $rawIds)));
+        }
+
+        $ids = collect(is_array($rawIds) ? $rawIds : [])
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values();
+
+        if ($ids->isEmpty()) {
+            return response()->json([
+                'props' => [
+                    'articles' => [],
+                    'total' => 0,
+                ],
+                'shared' => new \stdClass(),
+            ]);
+        }
+
+        $articles = Article::with(['coverImage:id,article_id,file_url,is_cover', 'user:id,full_name,role_id', 'category:id,name,slug'])
+            ->publicReadable()
+            ->whereIn('id', $ids->all())
+            ->get()
+            ->keyBy('id');
+
+        $ordered = $ids
+            ->map(fn ($id) => $articles->get($id))
+            ->filter()
+            ->map(fn (Article $article) => $this->formatArticleListItem($article))
+            ->values();
+
+        return response()->json([
+            'props' => [
+                'articles' => $ordered,
+                'total' => $ordered->count(),
+            ],
+            'shared' => new \stdClass(),
+        ]);
+    }
+
+    /**
+     * JSON API endpoint for article archives (moved by officers OR published >= 4 years ago).
+     */
+    public function apiArchives(Request $request): JsonResponse
+    {
+        return $this->buildFilteredArticlesResponse($request, Article::query()->publicArchived(), '/archives');
     }
 
     /**
@@ -335,8 +400,7 @@ class PublicController extends Controller
                 'category:id,name,slug'
             ])
             ->select(self::LIST_COLUMNS)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at');
 
             $articles = $articlesQuery->paginate(12)->withQueryString();
@@ -376,8 +440,7 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->where('category_id', $cat->id)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at')
             ->paginate(12)->withQueryString();
 
@@ -390,8 +453,8 @@ class PublicController extends Controller
         }
 
         $shapeArticle = function (Article $article) {
-            $words = str_word_count(strip_tags($article->content ?? $article->excerpt ?? ''));
-            $readMinutes = max(1, (int) ceil(($words > 100 ? $words : $words * 4) / 200));
+            $words = str_word_count(trim(html_entity_decode(strip_tags($article->content ?? $article->excerpt ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $readMinutes = max(1, (int) ceil($words / 200));
             $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
             $categoryName = $article->category->name ?? null;
             $authorName = $article->user->full_name ?? null;
@@ -409,6 +472,7 @@ class PublicController extends Controller
                 'authorId' => $article->user_id,
                 'authorUrl' => $authorName ? ('/author/' . $article->user_id) : null,
                 'views' => $article->views,
+                'likes' => (int) ($article->likes ?? 0),
                 'shares' => $article->shares,
                 'readMinutes' => $readMinutes,
             ];
@@ -444,15 +508,14 @@ class PublicController extends Controller
      */
     public function apiArticle(string $article_slug): JsonResponse
     {
-        $article = Article::with(['coverImage', 'user.role', 'category'])
+        $article = Article::with(['coverImage.uploader.role', 'user.role', 'category'])
             ->where(function ($q) use ($article_slug) {
                 $q->where('slug', $article_slug);
                 if (is_numeric($article_slug)) {
                     $q->orWhere('id', (int) $article_slug);
                 }
             })
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicReadable()
             ->first();
 
         if (!$article) {
@@ -469,8 +532,7 @@ class PublicController extends Controller
         ->select(self::LIST_COLUMNS)
         ->where('id', '!=', $article->id)
         ->where('category_id', $article->category_id)
-        ->whereRaw('LOWER(status) = ?', ['published'])
-        ->where('is_archived', false)
+        ->publicActive()
         ->latest('published_at')
         ->take(3)
         ->get();
@@ -484,16 +546,16 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->whereNotIn('id', $excludeIds)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at')
             ->take(3 - $relatedArticles->count())
             ->get();
             $relatedArticles = $relatedArticles->concat($backfill);
         }
 
-        $words = str_word_count(strip_tags($article->content ?? ''));
-        $readingTime = max(1, (int) ceil(($words > 100 ? $words : $words * 4) / 200));
+        $plainText = trim(html_entity_decode(strip_tags($article->content ?: $article->excerpt ?: ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $words = str_word_count($plainText);
+        $readingTime = max(1, (int) ceil($words / 200));
 
         $raw = $article->content ?: $article->excerpt ?: '';
         $cleanContent = preg_replace('/<script\b[^>]*>(.*?)<\/script>/is', '', $raw);
@@ -504,8 +566,8 @@ class PublicController extends Controller
 
         $shapeArticle = function (Article $a) {
             $text = !empty($a->content) ? $a->content : ($a->excerpt ?? '');
-            $w = str_word_count(strip_tags($text));
-            $rm = max(1, (int) ceil(($w > 100 ? $w : $w * 4) / 200));
+            $w = str_word_count(trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $rm = max(1, (int) ceil($w / 200));
             return [
                 'id' => $a->id,
                 'slug' => $a->slug,
@@ -519,10 +581,14 @@ class PublicController extends Controller
                 'author' => $a->user->full_name ?? null,
                 'authorId' => $a->user_id,
                 'views' => $a->views,
+                'likes' => (int) ($a->likes ?? 0),
                 'shares' => $a->shares,
                 'readMinutes' => $rm,
             ];
         };
+
+        $coverUploaderName = $article->coverImage?->uploader?->full_name
+            ?: ($article->coverImage?->artist_name !== 'Unknown Artist' ? $article->coverImage?->artist_name : null);
 
         return response()->json([
             'props' => [
@@ -533,6 +599,10 @@ class PublicController extends Controller
                     'excerpt' => $article->excerpt,
                     'content' => $cleanContent,
                     'coverUrl' => $article->cover_url ?: asset('images/maroon.jpg'),
+                    'coverUploaderName' => $coverUploaderName,
+                    'coverUploaderRole' => $article->coverImage?->uploader?->role?->role_name,
+                    'coverImageTitle' => $article->coverImage?->title,
+                    'coverImageType' => $article->coverImage?->image_type,
                     'category' => $article->category ? [
                         'id' => $article->category->id,
                         'name' => $article->category->name,
@@ -546,8 +616,11 @@ class PublicController extends Controller
                     ] : null,
                     'publishedAt' => $article->published_at ? $article->published_at->format('M j, Y') : $article->created_at->format('M j, Y'),
                     'views' => $article->views,
+                    'likes' => (int) ($article->likes ?? 0),
                     'shares' => $article->shares,
+                    'readMinutes' => $readingTime,
                     'readingTime' => $readingTime . ' min read',
+                    'isArchived' => $article->isEffectivelyArchived(),
                 ],
                 'relatedArticles' => $relatedArticles->map($shapeArticle)->values(),
             ],
@@ -590,8 +663,7 @@ class PublicController extends Controller
         ])
         ->select(self::LIST_COLUMNS)
         ->where('user_id', $user->id)
-        ->whereRaw('LOWER(status) = ?', ['published'])
-        ->where('is_archived', false)
+        ->publicActive()
         ->latest('published_at')
         ->get();
 
@@ -604,8 +676,8 @@ class PublicController extends Controller
 
         $shapeArticle = function (Article $a) {
             $text = !empty($a->content) ? $a->content : ($a->excerpt ?? '');
-            $w = str_word_count(strip_tags($text));
-            $rm = max(1, (int) ceil(($w > 100 ? $w : $w * 4) / 200));
+            $w = str_word_count(trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $rm = max(1, (int) ceil($w / 200));
             return [
                 'id' => $a->id,
                 'slug' => $a->slug,
@@ -616,6 +688,7 @@ class PublicController extends Controller
                 'categorySlug' => Str::slug($a->category->name ?? 'general'),
                 'publishedAt' => $a->published_at ? $a->published_at->format('M d, Y') : $a->created_at->format('M d, Y'),
                 'views' => $a->views,
+                'likes' => (int) ($a->likes ?? 0),
                 'shares' => $a->shares,
                 'readMinutes' => $rm,
             ];
@@ -655,8 +728,7 @@ class PublicController extends Controller
                 'category:id,name,slug'
             ])
             ->select(self::LIST_COLUMNS)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at')
             ->paginate(12);
 
@@ -695,8 +767,7 @@ class PublicController extends Controller
         ])
         ->select(self::LIST_COLUMNS)
         ->where('category_id', $category->id)
-        ->whereRaw('LOWER(status) = ?', ['published'])
-        ->where('is_archived', false)
+        ->publicActive()
         ->latest('published_at')
         ->paginate(12);
 
@@ -722,8 +793,7 @@ class PublicController extends Controller
                     $q->orWhere('id', (int) $article_slug);
                 }
             })
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicReadable()
             ->firstOrFail();
 
         $article->increment('views');
@@ -736,8 +806,7 @@ class PublicController extends Controller
         ->select(self::LIST_COLUMNS)
         ->where('id', '!=', $article->id)
         ->where('category_id', $article->category_id)
-        ->whereRaw('LOWER(status) = ?', ['published'])
-        ->where('is_archived', false)
+        ->publicActive()
         ->latest('published_at')
         ->take(3)
         ->get();
@@ -751,8 +820,7 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->whereNotIn('id', $excludeIds)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
+            ->publicActive()
             ->latest('published_at')
             ->take(3 - $relatedArticles->count())
             ->get();
@@ -763,12 +831,43 @@ class PublicController extends Controller
     }
 
     /**
+     * Toggle/record a like event for an article.
+     */
+    public function like(Request $request, int|string $id): JsonResponse
+    {
+        $article = Article::findOrFail($id);
+        $action = strtolower((string) $request->input('action', ''));
+        $likedFlag = $request->input('liked');
+
+        if ($action === 'unlike' || $likedFlag === false || $likedFlag === 'false' || $likedFlag === 0) {
+            Article::where('id', $article->id)
+                ->where('likes', '>', 0)
+                ->decrement('likes');
+        } else {
+            $article->increment('likes');
+        }
+
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
+
+        $fresh = $article->fresh();
+
+        return response()->json([
+            'success' => true,
+            'likes' => (int) ($fresh?->likes ?? 0),
+        ]);
+    }
+
+    /**
      * Record a share / copy link event for an article.
      */
     public function share(int|string $id): JsonResponse
     {
         $article = Article::findOrFail($id);
         $article->increment('shares');
+
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -793,8 +892,7 @@ class PublicController extends Controller
             'category:id,name,slug'
         ])
         ->select(self::LIST_COLUMNS)
-        ->whereRaw('LOWER(status) = ?', ['published'])
-        ->where('is_archived', false);
+        ->publicArchived();
 
         if ($categoryParam !== 'All' && !empty($categoryParam)) {
             $articlesQuery->whereHas('category', function ($q) use ($categoryParam) {
@@ -877,8 +975,7 @@ class PublicController extends Controller
         ])
         ->select(self::LIST_COLUMNS)
         ->where('user_id', $user->id)
-        ->whereRaw('LOWER(status) = ?', ['published'])
-        ->where('is_archived', false)
+        ->publicActive()
         ->latest('published_at')
         ->get();
 
@@ -968,6 +1065,42 @@ class PublicController extends Controller
             'status' => 'ok',
             'officers' => $data['officers'],
             'count' => $data['count'],
+        ]);
+    }
+
+    public function apiMembers(PublicationOfficerService $officerService): JsonResponse
+    {
+        $data = $officerService->getPublicMembersDirectory();
+
+        return response()->json([
+            'status' => 'ok',
+            'groups' => $data['groups'],
+            'total' => $data['total'],
+        ]);
+    }
+
+    public function apiTransparency(): JsonResponse
+    {
+        $records = Cache::remember('public_transparency_records', 600, function () {
+            if (! \Illuminate\Support\Facades\Schema::hasTable('financial_records')
+                || ! \Illuminate\Support\Facades\Schema::hasColumn('financial_records', 'school_year')) {
+                return [];
+            }
+
+            return \App\Models\FinancialRecord::with('uploader.role')
+                ->whereNotNull('school_year')
+                ->orderByRaw("COALESCE(school_year, '') DESC")
+                ->latest()
+                ->get()
+                ->filter(fn ($rec) => $rec->toTransparencyArray()['is_google_doc'])
+                ->values()
+                ->map(fn ($rec) => $rec->toTransparencyArray())
+                ->all();
+        });
+
+        return response()->json([
+            'status' => 'ok',
+            'records' => $records,
         ]);
     }
 }

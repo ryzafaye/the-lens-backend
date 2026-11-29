@@ -225,6 +225,38 @@ class ArticleImageService
     }
 
     /**
+     * Permanently delete an editorial cover image from Cloudinary/local storage and database.
+     */
+    public function permanentlyDeleteImage(ArticleImage $image): bool
+    {
+        if (
+            $this->imageUploadService !== null &&
+            (!empty($image->public_id) || str_contains((string) $image->file_url, 'res.cloudinary.com'))
+        ) {
+            try {
+                $this->imageUploadService->deleteImage($image->public_id, $image->file_url);
+            } catch (\Throwable $e) {
+                Log::warning('Cloudinary permanent delete warning: ' . $e->getMessage());
+            }
+        }
+
+        // Remove local fallback asset if stored under public/uploads or storage disk
+        $urlPath = parse_url((string) $image->file_url, PHP_URL_PATH);
+        if (is_string($urlPath) && str_contains($urlPath, '/uploads/')) {
+            $relative = ltrim(substr($urlPath, strpos($urlPath, '/uploads/') + 1), '/');
+            $publicCandidate = public_path($relative);
+            if (File::exists($publicCandidate)) {
+                @File::delete($publicCandidate);
+            }
+            if (Storage::disk('public')->exists($relative)) {
+                Storage::disk('public')->delete($relative);
+            }
+        }
+
+        return (bool) $image->delete();
+    }
+
+    /**
      * Format ArticleImage model into standard dataset array for Views & JavaScript.
      *
      * @return array<string, mixed>

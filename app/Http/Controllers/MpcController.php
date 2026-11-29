@@ -658,6 +658,15 @@ class MpcController extends Controller
             $this->imageService->assignCoverToArticle($article, $request->cover_id);
         }
 
+        $article->load('coverImage');
+        if (!$article->coverImage) {
+            $msg = 'An article cover must be assigned before publishing to the website.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect()->back()->withErrors(['cover' => $msg]);
+        }
+
         $article->update([
             'status' => 'Published',
             'published_at' => now(),
@@ -675,6 +684,8 @@ class MpcController extends Controller
         Cache::forget('mpc_dashboard_published_articles');
         Cache::forget('eic_dashboard_stats');
         Cache::forget('writer_dashboard_stats_' . $article->user_id);
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json(['success' => true, 'message' => 'Article published successfully.']);
@@ -697,12 +708,44 @@ class MpcController extends Controller
         Cache::forget('mpc_dashboard_published_articles');
         Cache::forget('eic_dashboard_stats');
         Cache::forget('writer_dashboard_stats_' . $article->user_id);
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json(['success' => true, 'message' => 'Article unpublished.']);
         }
 
         return redirect()->back()->with('success', 'Article unpublished.');
+    }
+
+    public function destroyMedia(Request $request, int|string $id)
+    {
+        $image = ArticleImage::with('article')->findOrFail($id);
+
+        $isUsedOnPublished = $image->is_cover
+            && $image->article
+            && strtolower((string) $image->article->status) === 'published';
+
+        if ($isUsedOnPublished) {
+            $msg = 'Cannot permanently delete a cover currently assigned to a published article. Change or unpublish that article first.';
+            return response()->json(['success' => false, 'message' => $msg], 422);
+        }
+
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::user();
+        $this->imageService->permanentlyDeleteImage($image);
+
+        if ($actor) {
+            ActivityLog::logAction($actor->id, 'permanently deleted visual asset');
+        }
+
+        Cache::forget('mpc_dashboard_stats');
+        Cache::forget('mpc_dashboard_pending_articles');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Cover artwork permanently deleted from the library and Cloudinary.',
+        ]);
     }
 
     public function returnArticleForRevision(Request $request, $id)

@@ -22,6 +22,7 @@ class Article extends Model
         'status',
         'is_archived',
         'views',
+        'likes',
         'shares',
         'remarks',
         'published_at'
@@ -400,5 +401,85 @@ class Article extends Model
     public function coverImage(): HasOne
     {
         return $this->hasOne(ArticleImage::class)->where('is_cover', true);
+    }
+
+    /**
+     * Cutoff timestamp at which published articles automatically move into archives (4 years).
+     */
+    public static function archiveCutoff(): \Illuminate\Support\Carbon
+    {
+        return now()->subYears(4);
+    }
+
+    /**
+     * Whether an article is archived (manually by officers or published >= 4 years ago).
+     */
+    public function isEffectivelyArchived(): bool
+    {
+        if ($this->is_archived || strtolower((string) $this->status) === 'archived') {
+            return true;
+        }
+
+        if (strtolower((string) $this->status) === 'published') {
+            $publishedAnchor = $this->published_at ?? $this->created_at;
+            if ($publishedAnchor && $publishedAnchor->lte(static::archiveCutoff())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Scope to active public articles (published, not archived by officers, and under 4 years old).
+     */
+    public function scopePublicActive($query)
+    {
+        $cutoff = static::archiveCutoff();
+
+        return $query
+            ->whereRaw('LOWER(status) = ?', ['published'])
+            ->where('is_archived', false)
+            ->where(function ($q) use ($cutoff) {
+                $q->where('published_at', '>', $cutoff)
+                  ->orWhere(function ($fallback) use ($cutoff) {
+                      $fallback->whereNull('published_at')
+                               ->where('created_at', '>', $cutoff);
+                  });
+            });
+    }
+
+    /**
+     * Scope to archived public articles (moved to archive by officers or published 4+ years ago).
+     */
+    public function scopePublicArchived($query)
+    {
+        $cutoff = static::archiveCutoff();
+
+        return $query->where(function ($q) use ($cutoff) {
+            $q->where('is_archived', true)
+              ->orWhereRaw('LOWER(status) = ?', ['archived'])
+              ->orWhere(function ($aged) use ($cutoff) {
+                  $aged->whereRaw('LOWER(status) = ?', ['published'])
+                       ->where(function ($dates) use ($cutoff) {
+                           $dates->where('published_at', '<=', $cutoff)
+                                 ->orWhere(function ($fallback) use ($cutoff) {
+                                     $fallback->whereNull('published_at')
+                                              ->where('created_at', '<=', $cutoff);
+                                 });
+                       });
+              });
+        });
+    }
+
+    /**
+     * Scope to any publicly readable article (active published or archived).
+     */
+    public function scopePublicReadable($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereRaw('LOWER(status) IN (?, ?)', ['published', 'archived'])
+              ->orWhere('is_archived', true);
+        });
     }
 }

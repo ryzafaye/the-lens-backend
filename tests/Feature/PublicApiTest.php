@@ -106,8 +106,47 @@ class PublicApiTest extends TestCase
         $this->assertEquals($initialShares + 1, $this->article->fresh()->shares);
     }
 
-    public function test_public_archives_api_returns_filtered_articles(): void
+    public function test_public_article_like_and_unlike_updates_likes(): void
     {
+        $initialLikes = (int) ($this->article->likes ?? 0);
+
+        $likeRes = $this->postJson('/api/public/article/' . $this->article->id . '/like', ['liked' => true]);
+        $likeRes->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('likes', $initialLikes + 1);
+
+        $unlikeRes = $this->postJson('/api/public/article/' . $this->article->id . '/like', ['liked' => false]);
+        $unlikeRes->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('likes', $initialLikes);
+    }
+
+    public function test_public_archives_api_returns_only_archived_or_four_year_old_articles(): void
+    {
+        $officerArchived = Article::create([
+            'title' => 'Officer Archived Dispatch',
+            'slug' => 'officer-archived-dispatch',
+            'excerpt' => 'Archived manually by officers.',
+            'content' => '<p>Archived content.</p>',
+            'status' => 'archived',
+            'user_id' => $this->user->id,
+            'category_id' => $this->category->id,
+            'is_archived' => true,
+            'published_at' => now()->subDays(5),
+        ]);
+
+        $agedArticle = Article::create([
+            'title' => 'Four Year Old Dispatch',
+            'slug' => 'four-year-old-dispatch',
+            'excerpt' => 'Automatically archived due to 4-year age.',
+            'content' => '<p>Old published content.</p>',
+            'status' => 'Published',
+            'user_id' => $this->user->id,
+            'category_id' => $this->category->id,
+            'is_archived' => false,
+            'published_at' => now()->subYears(4)->subDay(),
+        ]);
+
         $response = $this->getJson('/api/public/archives?category=News');
         $response->assertOk()
             ->assertJsonStructure([
@@ -119,6 +158,24 @@ class PublicApiTest extends TestCase
                     'total',
                 ],
             ]);
+
+        $ids = collect($response->json('props.articles'))->pluck('id')->all();
+        $this->assertContains($officerArchived->id, $ids);
+        $this->assertContains($agedArticle->id, $ids);
+        $this->assertNotContains($this->article->id, $ids);
+
+        $searchRes = $this->getJson('/api/public/search?q=Campus');
+        $searchRes->assertOk();
+        $searchIds = collect($searchRes->json('props.articles'))->pluck('id')->all();
+        $this->assertContains($this->article->id, $searchIds);
+        $this->assertNotContains($officerArchived->id, $searchIds);
+        $this->assertNotContains($agedArticle->id, $searchIds);
+
+        $favRes = $this->postJson('/api/public/favorites', [
+            'ids' => [$this->article->id, $officerArchived->id],
+        ]);
+        $favRes->assertOk()
+            ->assertJsonPath('props.total', 2);
     }
 
     public function test_public_author_api_returns_portfolio(): void

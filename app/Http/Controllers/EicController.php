@@ -167,7 +167,7 @@ class EicController extends Controller
                 ->get()
                 ->map(function ($article) {
                     $authorAvatar = $article->user?->avatar_url ?? ($article->user?->avatar ? asset($article->user->avatar) : asset('images/member-placeholder.svg'));
-                    $isArchived = (bool) ($article->is_archived || strtolower((string) $article->status) === 'archived');
+                    $isArchived = $article->isEffectivelyArchived();
                     return [
                         'id' => (int) $article->id,
                         'title' => $article->title,
@@ -205,6 +205,8 @@ class EicController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -221,6 +223,8 @@ class EicController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
 
         return response()->json([
             'success' => true,
@@ -271,6 +275,8 @@ class EicController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
         Article::clearArticleCaches($article);
 
         // Reload category name for JSON response
@@ -300,6 +306,8 @@ class EicController extends Controller
 
         Cache::forget('all_articles_for_management');
         Cache::forget('eic_articles_for_management');
+        Cache::forget('public_home_data_api');
+        Cache::forget('public_home_data_web');
         Article::clearArticleCaches($article);
 
         return response()->json([

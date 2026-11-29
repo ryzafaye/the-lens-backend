@@ -277,4 +277,52 @@ class MpcPortalApiTest extends TestCase
         $this->assertNotNull($saved);
         $this->assertEquals('University Convocation 2026', $saved->title);
     }
+
+    public function test_mpc_cannot_publish_article_without_cover(): void
+    {
+        $mpcUser = User::whereHas('role', function ($query) {
+            $query->where('role_name', 'Media and Public Communications Head');
+        })->firstOrFail();
+
+        $article = Article::create([
+            'user_id' => $mpcUser->id,
+            'category_id' => 1,
+            'title' => 'Article Missing Cover Image',
+            'content' => '<p>Body text.</p>',
+            'status' => 'Approved',
+        ]);
+
+        $res = $this->actingAs($mpcUser)->postJson("/api/mpc/articles/{$article->id}/publish");
+        $res->assertStatus(422)
+            ->assertJsonPath('success', false);
+        $this->assertEquals('Approved', $article->fresh()->status);
+    }
+
+    public function test_mpc_can_permanently_delete_cover_from_cloudinary_and_db(): void
+    {
+        $mpcUser = User::whereHas('role', function ($query) {
+            $query->where('role_name', 'Media and Public Communications Head');
+        })->firstOrFail();
+
+        $mockUploadService = $this->mock(\App\Services\ImageUploadService::class);
+        $mockUploadService->shouldReceive('deleteImage')
+            ->once()
+            ->with('the-lens/photos/sample-delete-id', 'https://res.cloudinary.com/demo/image/upload/v1/the-lens/photos/sample-delete-id.jpg')
+            ->andReturn(true);
+
+        $cover = ArticleImage::create([
+            'uploader_id' => $mpcUser->id,
+            'image_type' => 'photo',
+            'file_url' => 'https://res.cloudinary.com/demo/image/upload/v1/the-lens/photos/sample-delete-id.jpg',
+            'public_id' => 'the-lens/photos/sample-delete-id',
+            'title' => 'Disposable Cover Photo',
+            'status' => 'approved',
+        ]);
+
+        $res = $this->actingAs($mpcUser)->deleteJson("/api/mpc/media/{$cover->id}");
+        $res->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseMissing('article_images', ['id' => $cover->id]);
+    }
 }

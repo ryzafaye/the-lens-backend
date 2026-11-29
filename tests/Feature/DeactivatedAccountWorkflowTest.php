@@ -191,4 +191,37 @@ class DeactivatedAccountWorkflowTest extends TestCase
             collect($archivesResponse->json('props.articles'))->contains('title', 'Historic Campus Investigation')
         );
     }
+
+    public function test_deactivated_accounts_are_excluded_from_public_officers_and_members_and_cache_updates(): void
+    {
+        $presRole = Role::firstOrCreate(['role_name' => 'President']);
+        $president = User::create([
+            'role_id' => $presRole->id,
+            'full_name' => 'Active Officer Test',
+            'student_number' => '2024-11111-BN-0',
+            'email' => 'active.officer@lens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+
+        // Warm caches while active
+        $this->getJson('/api/public/officers')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Active Officer Test']);
+        $this->getJson('/api/public/members')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Active Officer Test']);
+
+        // Deactivate the officer -> User model event clears public caches automatically
+        $president->update(['account_status' => 'deactivated']);
+
+        $officersRes = $this->getJson('/api/public/officers')->assertOk();
+        $this->assertFalse(
+            collect($officersRes->json('officers'))->contains('name', 'Active Officer Test')
+        );
+
+        $membersRes = $this->getJson('/api/public/members')->assertOk();
+        $allMemberNames = collect($membersRes->json('groups'))->flatMap(fn ($g) => collect($g['members'])->pluck('name'));
+        $this->assertFalse($allMemberNames->contains('Active Officer Test'));
+    }
 }

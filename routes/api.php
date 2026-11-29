@@ -126,6 +126,9 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('executive/feedback', [ExecutiveController::class, 'feedbackInbox']);
     Route::patch('executive/feedback-inbox/{id}/read', [ExecutiveController::class, 'markFeedbackRead']);
     Route::get('executive/transparency', [ExecutiveController::class, 'transparency']);
+    Route::post('executive/transparency', [ExecutiveController::class, 'storeTransparency']);
+    Route::match(['put', 'patch'], 'executive/transparency/{id}', [ExecutiveController::class, 'updateTransparency']);
+    Route::delete('executive/transparency/{id}', [ExecutiveController::class, 'destroyTransparency']);
     Route::get('executive/profile-settings', [ExecutiveController::class, 'profileSettings']);
 
     // Media & Public Communications (M&PC) Portal endpoints
@@ -140,6 +143,7 @@ Route::middleware(['web', 'auth'])->group(function () {
         Route::post('mpc/media/{id}/endorse', [MpcController::class, 'endorseMedia']);
         Route::post('mpc/media/{id}/revision', [MpcController::class, 'returnMediaForRevision']);
         Route::post('mpc/media/{id}/resubmit', [MpcController::class, 'resubmitMedia']);
+        Route::delete('mpc/media/{id}', [MpcController::class, 'destroyMedia']);
         Route::get('mpc/submit-media', [MpcController::class, 'submitMedia']);
         Route::post('mpc/submit-media', [MpcController::class, 'storeMedia']);
         Route::get('mpc/manage-media', [MpcController::class, 'manageMedia']);
@@ -186,23 +190,35 @@ Route::middleware(['web', 'auth'])->group(function () {
 
 // Public page endpoints
 Route::get('pages/public/home', [PublicController::class, 'apiHome'])->middleware('web');
+Route::get('pages/public/search', [PublicController::class, 'apiSearch'])->middleware('web');
+Route::get('pages/public/favorites', [PublicController::class, 'apiFavorites'])->middleware('web');
+Route::post('pages/public/favorites', [PublicController::class, 'apiFavorites'])->middleware('web');
 Route::get('pages/public/archives', [PublicController::class, 'apiArchives'])->middleware('web');
 Route::get('pages/public/category/{category_slug}', [PublicController::class, 'apiCategory'])->middleware('web');
 Route::get('pages/public/article/{article_slug}', [PublicController::class, 'apiArticle'])->middleware('web');
+Route::post('pages/public/article/{id}/like', [PublicController::class, 'like'])->middleware('web');
 Route::post('pages/public/article/{id}/share', [PublicController::class, 'share'])->middleware('web');
 Route::get('pages/public/author/{author_id}', [PublicController::class, 'apiAuthor'])->middleware('web');
 Route::get('pages/public/officers', [PublicController::class, 'apiOfficers'])->middleware('web');
+Route::get('pages/public/members', [PublicController::class, 'apiMembers'])->middleware('web');
+Route::get('pages/public/transparency', [PublicController::class, 'apiTransparency'])->middleware('web');
 Route::post('pages/public/feedback', [PublicController::class, 'submitFeedback'])->middleware('web');
 
 // Direct /api/public/* aliases
 Route::prefix('public')->middleware('web')->group(function () {
     Route::get('home', [PublicController::class, 'apiHome']);
+    Route::get('search', [PublicController::class, 'apiSearch']);
+    Route::get('favorites', [PublicController::class, 'apiFavorites']);
+    Route::post('favorites', [PublicController::class, 'apiFavorites']);
     Route::get('archives', [PublicController::class, 'apiArchives']);
     Route::get('category/{category_slug}', [PublicController::class, 'apiCategory']);
     Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
+    Route::post('article/{id}/like', [PublicController::class, 'like']);
     Route::post('article/{id}/share', [PublicController::class, 'share']);
     Route::get('author/{author_id}', [PublicController::class, 'apiAuthor']);
     Route::get('officers', [PublicController::class, 'apiOfficers']);
+    Route::get('members', [PublicController::class, 'apiMembers']);
+    Route::get('transparency', [PublicController::class, 'apiTransparency']);
     Route::post('feedback', [PublicController::class, 'submitFeedback']);
 });
 

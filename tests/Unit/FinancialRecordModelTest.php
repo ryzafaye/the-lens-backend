@@ -39,7 +39,6 @@ class FinancialRecordModelTest extends TestCase
             'file_url' => 'https://res.cloudinary.com/the-lens/raw/upload/v1/fin/financial_statement_q1.pdf',
             'public_id' => 'the-lens/financial_records/financial_statement_q1',
             'resource_type' => 'raw',
-            'file_size' => 2048500,
         ]);
 
         $this->assertDatabaseHas('financial_records', [
@@ -47,7 +46,6 @@ class FinancialRecordModelTest extends TestCase
             'title' => 'FY 2026-2027 1st Semester Financial Statement',
             'file_name' => 'financial_statement_q1.pdf',
             'resource_type' => 'raw',
-            'file_size' => 2048500,
         ]);
 
         // BelongsTo relationship
