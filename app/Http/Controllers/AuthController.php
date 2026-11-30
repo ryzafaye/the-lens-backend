@@ -100,12 +100,7 @@ class AuthController extends Controller
             return 'eic';
         }
 
-        // 5. Section Heads (News Head, Literary Head, Feature Head, Science Head, Photojournalist Head, etc.)
-        if (str_contains($roleName, 'head') || str_contains($roleName, 'section head')) {
-            return 'section-head';
-        }
-
-        // 6. Media Team / Photojournalist
+        // 5. Media Team / Photojournalist (including Photojournalist Head -> Media Portal)
         if (
             str_contains($roleName, 'media team') ||
             $roleName === 'media & communication' ||
@@ -113,6 +108,11 @@ class AuthController extends Controller
             str_contains($roleName, 'media')
         ) {
             return 'media';
+        }
+
+        // 6. Section Heads (News Head, Literary Head, Feature Head, Science Head, Documentary & Podcast Head)
+        if (str_contains($roleName, 'head') || str_contains($roleName, 'section head')) {
+            return 'section-head';
         }
 
         // 7. Executive Officers

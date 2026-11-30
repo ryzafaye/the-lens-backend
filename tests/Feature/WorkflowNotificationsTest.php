@@ -167,6 +167,15 @@ class WorkflowNotificationsTest extends TestCase
         );
 
         // 4. M&PC publishes article -> notifies Author with live article link
+        ArticleImage::create([
+            'article_id' => $articleId,
+            'uploader_id' => $this->mpcHead->id,
+            'image_type' => 'photo',
+            'is_cover' => true,
+            'file_url' => 'https://res.cloudinary.com/the-lens/image/upload/v1/notif-cover.jpg',
+            'title' => 'Notification Test Cover',
+            'status' => 'approved',
+        ]);
         Notification::fake();
         $pubResp = $this->actingAs($this->mpcHead)->postJson("/api/mpc/articles/{$articleId}/publish");
         $pubResp->assertStatus(200);

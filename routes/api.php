@@ -114,6 +114,9 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::match(['put', 'post'], 'executive/review-articles/{id}', [ExecutiveController::class, 'updateReviewArticle']);
     Route::post('executive/review-articles/{id}/approve', [ExecutiveController::class, 'approveArticle']);
     Route::post('executive/review-articles/{id}/revision', [ExecutiveController::class, 'returnForRevision']);
+    Route::get('executive/media-desk', [ExecutiveController::class, 'mediaDesk']);
+    Route::post('executive/media/{id}/approve', [ExecutiveController::class, 'approveMedia']);
+    Route::post('executive/media/{id}/revision', [ExecutiveController::class, 'returnMediaForRevision']);
     Route::get('executive/submit-article', [ExecutiveController::class, 'submitArticle']);
     Route::post('executive/submit-article', [ExecutiveController::class, 'storeArticle']);
     Route::delete('executive/drafts/{id}', [ExecutiveController::class, 'destroyDraft']);

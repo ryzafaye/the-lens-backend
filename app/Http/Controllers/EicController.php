@@ -434,18 +434,6 @@ class EicController extends Controller
      */
     protected function resolveEndorserForArticle($article, array $categoryHeadsMap): string
     {
-        $authorRole = $article->user?->role?->role_name ?? '';
-        $executiveRoles = [
-            'President', 'Executive Vice President', 'Vice President',
-            'Secretary', 'Associate Secretary', 'Treasurer', 'Auditor',
-            'Public Relations Officer', 'Public Relations', 'Executive',
-        ];
-        foreach ($executiveRoles as $execRole) {
-            if (stripos($authorRole, $execRole) !== false) {
-                return 'Direct Submission (' . $authorRole . ')';
-            }
-        }
-
         $categoryName = $article->category->name ?? '';
 
         // 1. For Opinion articles, there is no Opinion Head -> Direct Submission
@@ -640,7 +628,7 @@ class EicController extends Controller
             'remarks' => 'required|string',
         ]);
 
-        $article = Article::with('category')->findOrFail($id);
+        $article = Article::with(['category', 'user.role'])->findOrFail($id);
 
         if ((int) $article->user_id === (int) Auth::id()) {
             return response()->json(['message' => 'Unauthorized: You cannot return your own manuscript for revision.'], 403);
@@ -650,16 +638,14 @@ class EicController extends Controller
         $isOpinion = stripos($catName, 'opinion') !== false;
 
         $authorRole = $article->user?->role?->role_name ?? '';
-        $isExecutiveAuthor = false;
-        foreach (['President', 'Vice President', 'Executive Vice President', 'Secretary', 'Associate Secretary', 'Treasurer', 'Auditor', 'Public Relations', 'Executive'] as $exec) {
-            if (stripos($authorRole, $exec) !== false) {
-                $isExecutiveAuthor = true;
-                break;
-            }
-        }
 
-        $targetStatus = ($isOpinion || $isExecutiveAuthor) ? 'For Writer Revision' : 'For Head Revision';
-        $message = $isExecutiveAuthor
+        // If the author IS the Section Head of this article's category (e.g. News Head wrote News),
+        // return directly to them as 'For Writer Revision' since there is no other head above them.
+        $authorOwnCategory = Category::resolveForSectionHeadRole($authorRole);
+        $isOwnCategoryHead = $authorOwnCategory && (int) $authorOwnCategory->id === (int) $article->category_id;
+
+        $targetStatus = ($isOpinion || $isOwnCategoryHead) ? 'For Writer Revision' : 'For Head Revision';
+        $message = $isOwnCategoryHead
             ? 'Article returned to author for writer revision.'
             : ($isOpinion
                 ? 'Opinion article returned to author for writer revision.'
@@ -699,14 +685,9 @@ class EicController extends Controller
      */
     public function mediaDesk()
     {
-        $pending = ArticleImage::whereIn('status', [
-                'pending_eic',
-                'Pending EIC Review',
-                'pending_head',
-                'pending',
-                'Pending with Head',
-                'Pending Review',
-            ])
+        $userId = Auth::id() ?? 0;
+        $pending = ArticleImage::pendingEic()
+            ->where('uploader_id', '!=', $userId)
             ->with(['uploader.role', 'headApprover.role'])
             ->latest()
             ->get();
@@ -736,6 +717,22 @@ class EicController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $image = ArticleImage::findOrFail($id);
+
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot review or approve your own visual asset.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
+        if (in_array(strtolower(trim((string) $image->status)), ['pending_head', 'pending', 'pending with head', 'pending review'], true)) {
+            $msg = 'This visual asset must be endorsed by its Section Head before EIC approval.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
 
         $this->imageService->approveByEic($image, $user);
         ActivityLog::logAction($user->id, 'approved visual artwork');
@@ -767,6 +764,14 @@ class EicController extends Controller
         $user = Auth::user();
         $image = ArticleImage::findOrFail($id);
 
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot return your own visual asset for revision.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
         $this->imageService->returnForRevision($image, $user, (string) $request->remarks);
         ActivityLog::logAction($user->id, 'returned visual asset for revision');
         app(\App\Services\WorkflowNotificationService::class)->notifyMediaRevision($image, $user, (string) $request->remarks);
@@ -788,7 +793,7 @@ class EicController extends Controller
 
         $drafts = Article::with(['category', 'user.role'])
             ->where('user_id', Auth::id())
-            ->whereIn('status', ['Draft', 'For Revision'])
+            ->whereIn('status', ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision'])
             ->latest()
             ->get();
 
@@ -796,7 +801,7 @@ class EicController extends Controller
         if ($request->has('draft_id')) {
             $editingDraft = Article::with(['category', 'user.role'])
                 ->where('user_id', Auth::id())
-                ->whereIn('status', ['Draft', 'For Revision'])
+                ->whereIn('status', ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision'])
                 ->find($request->draft_id);
         }
 

@@ -35,6 +35,44 @@ class Category extends Model
         } catch (\Throwable $e) {}
     }
 
+    public static function resolveForSectionHeadRole(?string $roleName): ?self
+    {
+        $roleName = trim((string) $roleName);
+        if ($roleName === '' || (stripos($roleName, 'head') === false && stripos($roleName, 'editor') === false)) {
+            return null;
+        }
+
+        // Documentary/Podcast, Photojournalist, Cartoonist, EIC, and M&PC roles are not category section heads
+        if (
+            stripos($roleName, 'editor-in-chief') !== false
+            || stripos($roleName, 'documentary') !== false
+            || stripos($roleName, 'podcast') !== false
+            || stripos($roleName, 'photojournalist') !== false
+            || stripos($roleName, 'cartoonist') !== false
+            || stripos($roleName, 'communications') !== false
+            || stripos($roleName, 'm&pc') !== false
+        ) {
+            return null;
+        }
+
+        $cachedCategories = Cache::remember('all_categories', 86400, fn() => self::all());
+
+        if (stripos($roleName, 'News') !== false) {
+            return $cachedCategories->first(fn($c) => stripos($c->name, 'News') !== false);
+        }
+        if (stripos($roleName, 'Literary') !== false || stripos($roleName, 'Literature') !== false) {
+            return $cachedCategories->first(fn($c) => stripos($c->name, 'Liter') !== false);
+        }
+        if (stripos($roleName, 'Feature') !== false) {
+            return $cachedCategories->first(fn($c) => stripos($c->name, 'Feature') !== false);
+        }
+        if (stripos($roleName, 'Science') !== false || stripos($roleName, 'SciTech') !== false) {
+            return $cachedCategories->first(fn($c) => stripos($c->name, 'Science') !== false);
+        }
+
+        return null;
+    }
+
     public function articles()
     {
         return $this->hasMany(Article::class);

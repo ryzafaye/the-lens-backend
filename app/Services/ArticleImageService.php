@@ -65,18 +65,18 @@ class ArticleImageService
         $uploader->loadMissing('role');
         $roleName = $uploader->role?->role_name ?? '';
 
+        // Cartoonist Heads and M&PC Heads bypass head desk and submit directly to EIC;
+        // Photojournalist Head and Media Team follow the standard M&PC -> EIC/AEIC -> M&PC photo flow.
         $isSectionHead = in_array($roleName, [
             'Cartoonist Head',
             'Associate Cartoonist Head',
             'Chief Cartoonist',
-            'Photojournalist Head',
             'Associate Media and Public Communications Head',
             'Media and Public Communications Head',
             'M&PC Head',
             'Associate M&PC Head',
         ], true);
 
-        // Section Heads bypass head desk and submit directly to EIC
         $status = $isSectionHead ? 'pending_eic' : 'pending_head';
         $headApprovedBy = $isSectionHead ? $uploader->id : null;
 
@@ -105,18 +105,44 @@ class ArticleImageService
         $image->update([
             'status' => 'pending_eic',
             'head_approved_by' => $head->id,
+            'remarks' => null,
         ]);
 
         return $image;
     }
 
     /**
-     * Return visual asset to artist for revision.
+     * Return visual asset for revision.
+     * EIC/AEIC/Pres/VP returning staff-submitted media/cartoons routes backwards to the Desk Head ('revision_head') first,
+     * while Desk Head returning (or EIC returning Desk Head's own upload) routes to the uploader ('revision').
      */
     public function returnForRevision(ArticleImage $image, User $reviewer, string $remarks): ArticleImage
     {
+        $image->loadMissing('uploader.role');
+        $reviewer->loadMissing('role');
+
+        $reviewerRole = strtolower(trim((string) ($reviewer->role?->role_name ?? '')));
+        $isEicTierReviewer = str_contains($reviewerRole, 'editor-in-chief')
+            || str_contains($reviewerRole, 'president')
+            || str_contains($reviewerRole, 'vp')
+            || $reviewerRole === 'eic';
+
+        $uploaderRole = trim((string) ($image->uploader?->role?->role_name ?? ''));
+        $normUploaderRole = strtolower($uploaderRole);
+        $isDirectToEicUploader = in_array($uploaderRole, [
+            'Cartoonist Head',
+            'Associate Cartoonist Head',
+            'Chief Cartoonist',
+            'Associate Media and Public Communications Head',
+            'Media and Public Communications Head',
+            'M&PC Head',
+            'Associate M&PC Head',
+        ], true) || str_contains($normUploaderRole, 'mpc') || str_contains($normUploaderRole, 'public communication') || str_contains($normUploaderRole, 'cartoonist head') || str_contains($normUploaderRole, 'chief cartoonist');
+
+        $targetStatus = ($isEicTierReviewer && !$isDirectToEicUploader) ? 'revision_head' : 'revision';
+
         $image->update([
-            'status' => 'revision',
+            'status' => $targetStatus,
             'remarks' => $remarks,
         ]);
 
@@ -171,9 +197,19 @@ class ArticleImageService
         }
 
         // 3. Determine new pending status
-        $normRole = strtolower(trim($user->role?->role_name ?? ''));
-        $isSectionHead = str_contains($normRole, 'head') || str_contains($normRole, 'chief');
-        if ($isSectionHead || str_contains($normRole, 'mpc') || str_contains($normRole, 'public communication')) {
+        $roleName = trim((string) ($user->role?->role_name ?? ''));
+        $normRole = strtolower($roleName);
+        $isDirectToEic = in_array($roleName, [
+            'Cartoonist Head',
+            'Associate Cartoonist Head',
+            'Chief Cartoonist',
+            'Associate Media and Public Communications Head',
+            'Media and Public Communications Head',
+            'M&PC Head',
+            'Associate M&PC Head',
+        ], true) || str_contains($normRole, 'mpc') || str_contains($normRole, 'public communication') || str_contains($normRole, 'cartoonist head') || str_contains($normRole, 'chief cartoonist');
+
+        if ($isDirectToEic) {
             $image->status = 'pending_eic';
         } else {
             $image->status = 'pending';
@@ -265,6 +301,7 @@ class ArticleImageService
     {
         $displayStatus = match (strtolower(trim($image->status))) {
             'pending', 'pending_head', 'pending with head', 'pending review' => 'Pending with Head',
+            'revision_head', 'for head revision' => 'For Head Revision',
             'pending_eic', 'pending eic review' => 'Pending EIC Review',
             'approved', 'eic approved', 'approved_for_mpc', 'approved for mpc', 'eic_approved' => 'EIC Approved',
             'revision', 'for revision', 'returned for revision' => 'For Revision',

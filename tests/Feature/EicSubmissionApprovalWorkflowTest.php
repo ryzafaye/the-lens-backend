@@ -248,5 +248,59 @@ class EicSubmissionApprovalWorkflowTest extends TestCase
         $fresh = $article->fresh();
         $this->assertEquals('For Writer Revision', $fresh->status);
         $this->assertEquals('Please tighten the conclusion and verify the sources cited.', $fresh->remarks);
+
+        // EIC editing a 'For Writer Revision' article loads editingDraft instead of empty
+        $editLoad = $this->actingAs($this->eic)
+            ->getJson("/api/eic/submit-article?draft_id={$article->id}")
+            ->assertOk();
+        $this->assertNotNull($editLoad->json('editingDraft'));
+        $this->assertEquals($article->id, $editLoad->json('editingDraft.id'));
+    }
+
+    public function test_president_and_vp_can_approve_and_return_media_and_cartoons_just_like_eic(): void
+    {
+        $cartoonist = User::create([
+            'role_id' => Role::firstOrCreate(['role_name' => 'Cartoonist'])->id,
+            'full_name' => 'Sam Cartoonist',
+            'student_number' => '2024-77001-BN-0',
+            'email' => 'sam-media@lens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+
+        $pendingHeadItem = \App\Models\ArticleImage::create([
+            'uploader_id' => $cartoonist->id,
+            'image_type' => 'cartoon',
+            'title' => 'Needs Head First',
+            'status' => 'pending_head',
+            'file_url' => 'https://res.cloudinary.com/demo/image/upload/head-first.png',
+        ]);
+
+        $endorsedCartoon = \App\Models\ArticleImage::create([
+            'uploader_id' => $cartoonist->id,
+            'image_type' => 'cartoon',
+            'title' => 'Endorsed Cartoon for Exec Review',
+            'status' => 'pending_eic',
+            'file_url' => 'https://res.cloudinary.com/demo/image/upload/exec-cartoon.png',
+        ]);
+
+        // Pres/VP see endorsed pending_eic cartoon, NOT pending_head cartoon
+        $vpDesk = collect($this->actingAs($this->vicePresident)->getJson('/api/executive/media-desk')->assertOk()->json('coverList'));
+        $this->assertTrue($vpDesk->contains('id', (string) $endorsedCartoon->id));
+        $this->assertFalse($vpDesk->contains('id', (string) $pendingHeadItem->id));
+
+        // Premature approval of pending_head fails with 422
+        $this->actingAs($this->president)->postJson("/api/executive/media/{$pendingHeadItem->id}/approve")->assertStatus(422);
+
+        // VP returns staff cartoon for revision -> goes backwards to Cartoonist Head ('revision_head') first
+        $this->actingAs($this->vicePresident)->postJson("/api/executive/media/{$endorsedCartoon->id}/revision", [
+            'remarks' => 'Sharpen contrast.',
+        ])->assertOk();
+        $this->assertEquals('revision_head', $endorsedCartoon->fresh()->status);
+
+        // Once re-endorsed, President approves into M&PC covers library
+        $endorsedCartoon->update(['status' => 'pending_eic', 'remarks' => null]);
+        $this->actingAs($this->president)->postJson("/api/executive/media/{$endorsedCartoon->id}/approve")->assertOk();
+        $this->assertEquals('approved', $endorsedCartoon->fresh()->status);
     }
 }

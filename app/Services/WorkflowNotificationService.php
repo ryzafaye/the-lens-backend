@@ -240,11 +240,17 @@ class WorkflowNotificationService
             $actorName = $actorUser->full_name ?: 'Contributor';
 
             if ($img->status === 'pending_eic') {
-                $recipients = $this->getUsersByRoleKeywords(['editor-in-chief', 'associate editor-in-chief'], $actorId);
+                $recipients = $this->getUsersByRoleKeywords([
+                    'editor-in-chief',
+                    'associate editor-in-chief',
+                    'president',
+                    'vice president',
+                    'executive vice president',
+                ], $actorId);
             } elseif ($isCartoon) {
                 $recipients = $this->getUsersByRoleKeywords(['cartoonist head', 'chief cartoonist', 'associate cartoonist head'], $actorId);
             } else {
-                $recipients = $this->getUsersByRoleKeywords(['media and public', 'm&pc', 'photojournalist head'], $actorId);
+                $recipients = $this->getUsersByRoleKeywords(['media and public', 'm&pc'], $actorId);
             }
 
             foreach ($recipients as $recipient) {
@@ -285,7 +291,13 @@ class WorkflowNotificationService
             $itemTitle = $img->title ?: ($isCartoon ? 'Editorial Cartoon' : 'Editorial Photo');
             $headName = $headUser->full_name ?: 'Section Head';
 
-            $recipients = $this->getUsersByRoleKeywords(['editor-in-chief', 'associate editor-in-chief'], $headId);
+            $recipients = $this->getUsersByRoleKeywords([
+                'editor-in-chief',
+                'associate editor-in-chief',
+                'president',
+                'vice president',
+                'executive vice president',
+            ], $headId);
             foreach ($recipients as $recipient) {
                 $url = $this->buildUrlForUser($recipient, 'media-desk');
                 $recipient->notify(new EditorialWorkflowNotification(
@@ -323,6 +335,30 @@ class WorkflowNotificationService
             $itemLabel = $isCartoon ? 'Editorial Cartoon' : 'Visual Media';
             $itemTitle = $img->title ?: ($isCartoon ? 'Editorial Cartoon' : 'Editorial Photo');
             $reviewerName = $this->formatActorWithRole($reviewerUser, 'Editorial Reviewer');
+
+            if (strtolower(trim((string) $img->status)) === 'revision_head') {
+                $headRecipients = $isCartoon
+                    ? $this->getUsersByRoleKeywords(['cartoonist head', 'chief cartoonist', 'associate cartoonist head'], $reviewerId)
+                    : $this->getUsersByRoleKeywords(['media and public', 'm&pc'], $reviewerId);
+
+                foreach ($headRecipients as $head) {
+                    $url = $this->buildUrlForUser($head, 'media-desk');
+                    $head->notify(new EditorialWorkflowNotification(
+                        eventType: 'media_revision',
+                        subjectLine: "Head Revision Requested ({$itemLabel}): {$itemTitle}",
+                        headline: "{$itemLabel} Returned to Desk Head",
+                        summary: "{$reviewerName} returned \"{$itemTitle}\" to the desk head for revision review.",
+                        itemLabel: $itemLabel,
+                        itemTitle: $itemTitle,
+                        statusLabel: 'For Head Revision',
+                        actorName: $reviewerName,
+                        remarks: $remarks,
+                        actionText: 'Open Visual Desk',
+                        actionUrl: $url,
+                    ));
+                }
+                return;
+            }
 
             foreach ($this->filterEligibleRecipients(collect([$img->uploader]), $reviewerId) as $creator) {
                 $url = $this->buildUrlForUser($creator, 'my-media');
@@ -557,6 +593,7 @@ class WorkflowNotificationService
             'publish-article' => $portal === 'mpc' ? '/mpc/publish-article' : "/{$portal}/dashboard",
             'media-desk' => match ($portal) {
                 'eic' => '/eic/media-desk',
+                'executive' => '/executive/media-desk',
                 'mpc' => '/mpc/media-desk',
                 'cartoonist' => '/cartoonist/cartoon-desk',
                 default => "/{$portal}/dashboard",

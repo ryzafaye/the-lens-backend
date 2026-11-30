@@ -37,7 +37,7 @@ class SectionHeadController extends ExecutiveController
             return (clone $query)->selectRaw("
                 COALESCE(SUM(views), 0) as total_views,
                 COUNT(CASE WHEN status = 'Published' THEN 1 END) as published_stories,
-                COUNT(CASE WHEN status IN ('Pending Head Review', 'Pending Review', 'For Head Revision', 'For Section Head Revision', 'For Revision', 'Returned for Revision', 'For Writer Revision') AND user_id != {$userId} THEN 1 END) as pending
+                COUNT(CASE WHEN status IN ('Pending Head Review', 'Pending Review', 'For Head Revision', 'For Section Head Revision', 'For Section Revision', 'Section Revision') AND user_id != {$userId} THEN 1 END) as pending
             ")->first();
         });
 
@@ -53,18 +53,20 @@ class SectionHeadController extends ExecutiveController
             'total_views' => (int) ($stats->total_views ?? 0),
             'monthly_views' => (int) ($stats->total_views ?? 0),
             'published_stories' => (int) ($stats->published_stories ?? 0),
-            'pending' => (int) ($stats->pending ?? 0),
+            'pending' => $this->isNonReviewingHead($user) ? 0 : (int) ($stats->pending ?? 0),
             'active_members' => $activeMembers,
         ];
 
         $pendingCacheKey = "section_head_dashboard_pending_{$userId}_{$catKey}_{$v}";
-        $pendingArticles = Cache::remember($pendingCacheKey, 30, function () use ($category, $userId) {
+        $pendingArticles = $this->isNonReviewingHead($user)
+            ? collect()
+            : Cache::remember($pendingCacheKey, 30, function () use ($category, $userId) {
             $submissionsQuery = Article::with(['user.role', 'category:id,name'])
                 ->select(['id', 'title', 'slug', 'category_id', 'user_id', 'content', 'excerpt', 'status', 'remarks', 'views', 'shares', 'created_at'])
                 ->where('user_id', '!=', $userId)
                 ->where(function ($q) {
                     $q->whereIn('status', ['Pending Head Review', 'Pending Review'])
-                      ->orWhereIn('status', ['For Head Revision', 'For Section Head Revision', 'For Revision', 'Returned for Revision', 'For Writer Revision']);
+                      ->orWhereIn('status', ['For Head Revision', 'For Section Head Revision', 'For Section Revision', 'Section Revision']);
                 });
             if ($category) {
                 $submissionsQuery->where('category_id', $category->id);
@@ -221,32 +223,29 @@ class SectionHeadController extends ExecutiveController
         return view('executive.manage-my-articles', compact('articles'));
     }
 
+    protected function isNonReviewingHead($user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+        $user->loadMissing('role');
+        $roleName = strtolower(trim((string) ($user->role?->role_name ?? '')));
+        return str_contains($roleName, 'documentary')
+            || str_contains($roleName, 'podcast')
+            || str_contains($roleName, 'photojournalist');
+    }
+
     protected function getCategoryForUser($user)
     {
         if (!$user) return null;
-        
+
         $roleName = (new AuthController)->getUserRoleName($user);
         if (empty($roleName)) {
             $user->loadMissing('role');
             $roleName = $user->role->role_name ?? '';
         }
 
-        $cachedCategories = Cache::remember('all_categories', 86400, fn() => Category::all());
-
-        if (stripos($roleName, 'News') !== false) {
-            return $cachedCategories->first(fn($c) => stripos($c->name, 'News') !== false);
-        }
-        if (stripos($roleName, 'Literary') !== false || stripos($roleName, 'Literature') !== false) {
-            return $cachedCategories->first(fn($c) => stripos($c->name, 'Liter') !== false);
-        }
-        if (stripos($roleName, 'Feature') !== false) {
-            return $cachedCategories->first(fn($c) => stripos($c->name, 'Feature') !== false);
-        }
-        if (stripos($roleName, 'Science') !== false || stripos($roleName, 'SciTech') !== false) {
-            return $cachedCategories->first(fn($c) => stripos($c->name, 'Science') !== false);
-        }
-
-        return null;
+        return Category::resolveForSectionHeadRole($roleName);
     }
 
     public function reviewArticles(Request $request)
@@ -254,6 +253,15 @@ class SectionHeadController extends ExecutiveController
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $user?->loadMissing('role');
+
+        if ($this->isNonReviewingHead($user)) {
+            $msg = 'Unauthorized: Your role does not have article review permissions.';
+            if ($request->wantsJson() || $request->is('api/*') || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            abort(403, $msg);
+        }
+
         $category = $this->getCategoryForUser($user);
 
         $sort = $request->query('sort', 'newest');
@@ -404,6 +412,13 @@ class SectionHeadController extends ExecutiveController
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $user?->loadMissing('role');
+        if ($this->isNonReviewingHead($user)) {
+            $msg = 'Unauthorized: Your role does not have article review permissions.';
+            if ($request->wantsJson() || $request->is('api/*') || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            abort(403, $msg);
+        }
         $category = $this->getCategoryForUser($user);
 
         $article = Article::with('category')->findOrFail($id);
@@ -465,6 +480,13 @@ class SectionHeadController extends ExecutiveController
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $user?->loadMissing('role');
+        if ($this->isNonReviewingHead($user)) {
+            $msg = 'Unauthorized: Your role does not have article review permissions.';
+            if ($request->wantsJson() || $request->is('api/*') || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            abort(403, $msg);
+        }
         $category = $this->getCategoryForUser($user);
 
         $article = Article::with('category')->findOrFail($id);
@@ -533,6 +555,13 @@ class SectionHeadController extends ExecutiveController
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $user?->loadMissing('role');
+        if ($this->isNonReviewingHead($user)) {
+            $msg = 'Unauthorized: Your role does not have article review permissions.';
+            if ($request->wantsJson() || $request->is('api/*') || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            abort(403, $msg);
+        }
         $category = $this->getCategoryForUser($user);
 
         $article = Article::with('category')->findOrFail($id);
@@ -667,10 +696,23 @@ class SectionHeadController extends ExecutiveController
 
         $cleanContent = $this->sanitizeArticleContent($request->content);
 
-        // Section Head submissions bypass section head review and go directly to EIC/AEIC for approval
+        // Bypass section head ONLY for Opinion (no Opinion Head) or when submitting under the Head's own section;
+        // otherwise (e.g. Documentary & Podcast Head, or a Head writing for another section) route to that category's Head first.
         $isDraft = strtolower(trim((string) $request->input('status'))) === 'draft'
             || strtolower(trim((string) $request->input('action'))) === 'draft';
-        $targetStatus = $isDraft ? 'Draft' : 'Pending EIC Review';
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+        $user?->loadMissing('role');
+        $category = Category::find($request->category_id);
+        $isOpinion = $category && stripos($category->name, 'opinion') !== false;
+        $authorCategory = $this->getCategoryForUser($user);
+        $isOwnSection = $authorCategory && (int) $authorCategory->id === (int) $request->category_id;
+        $targetStatus = $isDraft
+            ? 'Draft'
+            : (($isOpinion || $isOwnSection) ? 'Pending EIC Review' : 'Pending Head Review');
+        $submittedSuccessMsg = $targetStatus === 'Pending EIC Review'
+            ? 'Article submitted and forwarded to Editor-in-Chief for approval.'
+            : 'Article submitted and forwarded to Section Head for review.';
 
         try {
             if ($request->filled('article_id')) {
@@ -702,7 +744,7 @@ class SectionHeadController extends ExecutiveController
                     $this->clearAllRelatedCaches($request->category_id);
                     Cache::forget('section_head_drafts_' . Auth::id());
 
-                    if ($targetStatus === 'Pending EIC Review') {
+                    if (in_array($targetStatus, ['Pending Head Review', 'Pending Review', 'Pending EIC Review'], true)) {
                         ActivityLog::logAction(Auth::id(), 'submitted', $article);
                         /** @var \App\Models\User|null $actor */
                         $actor = Auth::user();
@@ -711,7 +753,7 @@ class SectionHeadController extends ExecutiveController
                         }
                     }
 
-                    $msg = $targetStatus === 'Draft' ? 'Draft saved successfully.' : 'Article submitted and forwarded to Editor-in-Chief for approval.';
+                    $msg = $targetStatus === 'Draft' ? 'Draft saved successfully.' : $submittedSuccessMsg;
 
                     if ($request->wantsJson() || $request->is('api/*')) {
                         return response()->json([
@@ -741,7 +783,7 @@ class SectionHeadController extends ExecutiveController
                 'shares' => 0,
             ]);
 
-            if ($targetStatus === 'Pending EIC Review') {
+            if (in_array($targetStatus, ['Pending Head Review', 'Pending Review', 'Pending EIC Review'], true)) {
                 ActivityLog::logAction(Auth::id(), 'submitted', $createdArticle);
                 /** @var \App\Models\User|null $actor */
                 $actor = Auth::user();
@@ -753,7 +795,7 @@ class SectionHeadController extends ExecutiveController
             $this->clearAllRelatedCaches($request->category_id);
             Cache::forget('section_head_drafts_' . Auth::id());
 
-            $msg = $targetStatus === 'Draft' ? 'Draft saved successfully.' : 'Article submitted and forwarded to Editor-in-Chief for approval.';
+            $msg = $targetStatus === 'Draft' ? 'Draft saved successfully.' : $submittedSuccessMsg;
 
             if ($request->wantsJson() || $request->is('api/*')) {
                 return response()->json([

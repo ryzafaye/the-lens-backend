@@ -182,6 +182,7 @@ class Article extends Model
     {
         try {
             Cache::forget('public_home_data_web');
+            Cache::put('article_workflow_cache_v', ((int) Cache::get('article_workflow_cache_v', 1)) + 1, 86400);
             Cache::forget('public_home_data_api');
             Cache::forget('public_categories_all');
             Cache::forget('all_categories');

@@ -98,10 +98,10 @@ return [
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
             'timezone' => env('DB_TIMEZONE', 'Asia/Manila'),
-            'connect_timeout' => env('DB_CONNECT_TIMEOUT', 5),
+            'connect_timeout' => (int) env('DB_CONNECT_TIMEOUT', 15),
             'options' => [
-                \PDO::ATTR_PERSISTENT => env('DB_PERSISTENT', false),
-                \PDO::ATTR_TIMEOUT => env('DB_TIMEOUT', 5),
+                \PDO::ATTR_PERSISTENT => filter_var(env('DB_PERSISTENT', false), FILTER_VALIDATE_BOOLEAN),
+                \PDO::ATTR_TIMEOUT => (int) env('DB_TIMEOUT', 15),
             ],
         ],
 

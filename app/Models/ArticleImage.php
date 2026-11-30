@@ -135,7 +135,7 @@ class ArticleImage extends Model
      */
     public function scopePendingHead(Builder $query): Builder
     {
-        return $query->whereIn('status', ['pending', 'pending_head', 'Pending with Head', 'Pending Review']);
+        return $query->whereIn('status', ['pending', 'pending_head', 'Pending with Head', 'Pending Review', 'revision_head', 'For Head Revision']);
     }
 
     /**

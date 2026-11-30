@@ -139,7 +139,7 @@ class MediaController extends Controller
         if ($request->has('draft_id')) {
             $editingDraft = Article::with(['category', 'user.role'])
                 ->where('user_id', Auth::id())
-                ->whereIn('status', ['Draft', 'For Revision'])
+                ->whereIn('status', ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision'])
                 ->find($request->draft_id);
         }
 
@@ -167,7 +167,10 @@ class MediaController extends Controller
             'article_id' => 'nullable|integer',
         ];
 
-        if ($request->status === 'Pending Review') {
+        $isDraft = strtolower(trim((string) $request->input('status'))) === 'draft'
+            || strtolower(trim((string) $request->input('action'))) === 'draft';
+
+        if (!$isDraft) {
             $rules['excerpt'] = 'required|string|max:255';
             $rules['content'] = 'required|string';
         } else {
@@ -178,6 +181,18 @@ class MediaController extends Controller
         $request->validate($rules);
         $cleanContent = $this->sanitizeArticleContent($request->content);
 
+        // Opinion articles have no section head; route directly to EIC/AEIC review
+        $category = Category::find($request->category_id);
+        $isOpinion = $category && stripos($category->name, 'opinion') !== false;
+        $targetStatus = $isDraft
+            ? 'Draft'
+            : ($isOpinion || strtolower(trim((string) $request->input('status'))) === 'pending eic review'
+                ? 'Pending EIC Review'
+                : 'Pending Review');
+        $submittedSuccessMsg = $isOpinion
+            ? 'Opinion submitted and forwarded directly to Editor-in-Chief review.'
+            : 'Article submitted successfully to the editorial queue.';
+
         try {
             if ($request->filled('article_id')) {
                 $article = Article::where('user_id', Auth::id())->find($request->article_id);
@@ -187,7 +202,7 @@ class MediaController extends Controller
                         'for section head revision', 'returned for revision', 'revision',
                     ]) || stripos((string)$article->status, 'revision') !== false;
 
-                    if ($isRevision && $request->status !== 'Draft') {
+                    if ($isRevision && !$isDraft) {
                         if (!Article::isBodyModified($article->content, $cleanContent)) {
                             return response()->json([
                                 'success' => false,
@@ -201,11 +216,11 @@ class MediaController extends Controller
                         'title' => $request->title,
                         'excerpt' => $request->excerpt,
                         'content' => $cleanContent,
-                        'status' => $request->status,
+                        'status' => $targetStatus,
                         'remarks' => null,
                     ]);
 
-                    if ($request->status === 'Pending Review') {
+                    if (in_array($targetStatus, ['Pending Review', 'Pending Head Review', 'Pending EIC Review', 'Pending President Review'], true)) {
                         ActivityLog::logAction(Auth::id(), 'submitted', $article);
                         /** @var \App\Models\User|null $actor */
                         $actor = Auth::user();
@@ -219,17 +234,17 @@ class MediaController extends Controller
                     if ($request->wantsJson() || $request->ajax()) {
                         return response()->json([
                             'success' => true,
-                            'message' => $request->status === 'Draft' ? 'Draft saved successfully.' : 'Article submitted successfully.',
+                            'message' => $isDraft ? 'Draft saved successfully.' : $submittedSuccessMsg,
                             'article' => $article,
                         ]);
                     }
 
-                    if ($request->status === 'Draft') {
+                    if ($isDraft) {
                         return redirect()->route('media.submit-article', ['tab' => 'drafts'])
                             ->with('success', 'Draft saved successfully.');
                     }
                     return redirect()->route('media.dashboard')
-                        ->with('success', 'Article submitted successfully.');
+                        ->with('success', $submittedSuccessMsg);
                 }
             }
 
@@ -239,12 +254,12 @@ class MediaController extends Controller
                 'title' => $request->title,
                 'excerpt' => $request->excerpt,
                 'content' => $cleanContent,
-                'status' => $request->status,
+                'status' => $targetStatus,
                 'views' => 0,
                 'shares' => 0,
             ]);
 
-            if ($request->status === 'Pending Review') {
+            if (in_array($targetStatus, ['Pending Review', 'Pending Head Review', 'Pending EIC Review', 'Pending President Review'], true)) {
                 ActivityLog::logAction(Auth::id(), 'submitted', $article);
                 /** @var \App\Models\User|null $actor */
                 $actor = Auth::user();
@@ -258,18 +273,18 @@ class MediaController extends Controller
             if ($request->wantsJson() || $request->ajax()) {
                 return response()->json([
                     'success' => true,
-                    'message' => $request->status === 'Draft' ? 'Draft saved successfully.' : 'Article submitted successfully to the editorial queue.',
+                    'message' => $isDraft ? 'Draft saved successfully.' : $submittedSuccessMsg,
                     'article' => $article,
                 ]);
             }
 
-            if ($request->status === 'Draft') {
+            if ($isDraft) {
                 return redirect()->route('media.submit-article', ['tab' => 'drafts'])
                     ->with('success', 'Draft saved successfully.');
             }
 
             return redirect()->route('media.dashboard')
-                ->with('success', 'Article submitted successfully to the editorial queue.');
+                ->with('success', $submittedSuccessMsg);
 
         } catch (\Exception $e) {
             if ($request->wantsJson() || $request->ajax()) {
@@ -432,6 +447,14 @@ class MediaController extends Controller
         $user = Auth::user();
         $image = ArticleImage::whereIn('image_type', ['photo', 'graphic'])->findOrFail($id);
 
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot endorse or approve your own submitted photo.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
         $this->imageService->endorseByHead($image, $user);
         ActivityLog::logAction($user->id, 'endorsed photo to EIC');
         app(\App\Services\WorkflowNotificationService::class)->notifyMediaEndorsed($image, $user);
@@ -459,6 +482,14 @@ class MediaController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $image = ArticleImage::whereIn('image_type', ['photo', 'graphic'])->findOrFail($id);
+
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot return your own submitted photo for revision.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
 
         $this->imageService->returnForRevision($image, $user, (string) $request->remarks);
         ActivityLog::logAction($user->id, 'returned photo for revision');
@@ -567,9 +598,13 @@ class MediaController extends Controller
      */
     private function clearCaches(?int $categoryId = null): void
     {
+        Cache::put('article_workflow_cache_v', ((int) Cache::get('article_workflow_cache_v', 1)) + 1, 86400);
         Cache::forget('eic_dashboard_stats');
+        Cache::forget('eic_dashboard_pending_articles');
         Cache::forget('eic_review_articles_newest');
         Cache::forget('eic_review_articles_oldest');
+        Cache::forget('exec_dashboard_pending_pres_vp');
+        Cache::forget('exec_dashboard_pending_all');
         if ($categoryId) {
             Cache::forget('exec_review_articles_' . $categoryId . '_newest');
             Cache::forget('exec_review_articles_' . $categoryId . '_oldest');

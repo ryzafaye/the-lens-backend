@@ -7,6 +7,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use App\Models\Article;
+use App\Models\ArticleImage;
 use App\Models\Category;
 use App\Models\User;
 use App\Models\Role;
@@ -138,7 +139,7 @@ class ExecutiveController extends Controller
                     'content' => $art->content,
                     'excerpt' => $art->excerpt,
                     'image' => $art->image,
-                    'canEdit' => in_array($art->status, ['Draft', 'For Revision', 'Pending Review', 'Pending EIC Review', 'Pending Section Head Review', 'Pending President Review']),
+                    'canEdit' => in_array($art->status, ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision', 'Pending Review', 'Pending EIC Review', 'Pending Section Head Review', 'Pending President Review']),
                 ];
             });
 
@@ -614,15 +615,17 @@ class ExecutiveController extends Controller
         $isOpinion = stripos($catName, 'opinion') !== false;
         $authorRole = $article->user?->role?->role_name ?? '';
         $isEicOrAeic = in_array($authorRole, ['Editor-in-Chief', 'Associate Editor-in-Chief']);
+        $authorOwnCategory = Category::resolveForSectionHeadRole($authorRole);
+        $isOwnCategoryHead = $authorOwnCategory && (int) $authorOwnCategory->id === (int) $article->category_id;
 
-        if ($isEicOrAeic) {
+        if ($isEicOrAeic || $isOpinion || $isOwnCategoryHead) {
             $targetStatus = 'For Writer Revision';
-            $message = "Article returned to {$authorRole} for revision.";
+            $message = ($isEicOrAeic || $isOwnCategoryHead)
+                ? "Article returned to {$authorRole} for revision."
+                : 'Opinion article returned to author for writer revision.';
         } else {
-            $targetStatus = $isOpinion ? 'For Writer Revision' : 'For Head Revision';
-            $message = $isOpinion
-                ? 'Opinion article returned to author for writer revision.'
-                : "Article returned to {$catName} Head for head revision.";
+            $targetStatus = 'For Head Revision';
+            $message = "Article returned to {$catName} Head for head revision.";
         }
 
         $article->update([
@@ -975,7 +978,7 @@ class ExecutiveController extends Controller
 
         $drafts = Article::with(['category', 'user.role'])
             ->where('user_id', Auth::id())
-            ->whereIn('status', ['Draft', 'For Revision'])
+            ->whereIn('status', ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision'])
             ->latest()
             ->get();
 
@@ -983,7 +986,7 @@ class ExecutiveController extends Controller
         if ($request->has('draft_id')) {
             $editingDraft = Article::with(['category', 'user.role'])
                 ->where('user_id', Auth::id())
-                ->whereIn('status', ['Draft', 'For Revision'])
+                ->whereIn('status', ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision'])
                 ->find($request->draft_id);
         }
 
@@ -1073,9 +1076,16 @@ class ExecutiveController extends Controller
         if ($isEicOrAeic) {
             $targetStatus = $isDraft ? 'Draft' : 'Pending President Review';
         } else {
-            // When an executive submits an article, bypass section heads and route directly to EIC/AEIC review!
-            $targetStatus = $isDraft ? 'Draft' : 'Pending EIC Review';
+            // Opinion articles have no section head and go directly to EIC/AEIC;
+            // all other categories go to their corresponding Section Head first.
+            $targetStatus = $isDraft ? 'Draft' : ($isOpinion ? 'Pending EIC Review' : 'Pending Head Review');
         }
+        $submittedSuccessMsg = match ($targetStatus) {
+            'Draft' => 'Draft saved successfully.',
+            'Pending President Review' => 'Article submitted and forwarded to President for approval.',
+            'Pending EIC Review' => 'Opinion submitted and forwarded directly to Editor-in-Chief review.',
+            default => 'Article submitted and forwarded to Section Head for review.',
+        };
 
         try {
             $incomingArticleId = $request->input('article_id') ?? $request->input('id');
@@ -1107,7 +1117,7 @@ class ExecutiveController extends Controller
 
                     $this->clearSubmissionCaches($request->category_id);
 
-                    if (in_array($targetStatus, ['Pending Review', 'Pending EIC Review', 'Pending President Review'], true)) {
+                    if (in_array($targetStatus, ['Pending Head Review', 'Pending Review', 'Pending EIC Review', 'Pending President Review'], true)) {
                         ActivityLog::logAction(Auth::id(), 'submitted', $article);
                         if ($user) {
                             app(\App\Services\WorkflowNotificationService::class)->notifyArticleSubmitted($article, $user);
@@ -1117,7 +1127,7 @@ class ExecutiveController extends Controller
                     if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
                         return response()->json([
                             'success' => true,
-                            'message' => $targetStatus === 'Draft' ? 'Draft saved successfully.' : 'Article submitted and forwarded to Editor-in-Chief for approval.',
+                            'message' => $submittedSuccessMsg,
                             'article' => $article,
                         ]);
                     }
@@ -1126,12 +1136,8 @@ class ExecutiveController extends Controller
                         return redirect()->route(request()->is('section-head*') ? 'section-head.submit-article' : 'executive.submit-article', ['tab' => 'drafts'])
                             ->with('success', 'Draft saved successfully.');
                     }
-                    if ($targetStatus === 'Pending EIC Review') {
-                        return redirect()->route(request()->is('section-head*') ? 'section-head.manage-my-articles' : 'executive.manage-my-articles')
-                            ->with('success', 'Article submitted and forwarded to Editor-in-Chief for approval.');
-                    }
-                    return redirect()->route('executive.dashboard')
-                        ->with('success', 'Article submitted successfully.');
+                    return redirect()->route(request()->is('section-head*') ? 'section-head.manage-my-articles' : 'executive.manage-my-articles')
+                        ->with('success', $submittedSuccessMsg);
                 }
             }
 
@@ -1146,7 +1152,7 @@ class ExecutiveController extends Controller
                 'shares' => 0,
             ]);
 
-            if (in_array($targetStatus, ['Pending Review', 'Pending EIC Review', 'Pending President Review'], true)) {
+            if (in_array($targetStatus, ['Pending Head Review', 'Pending Review', 'Pending EIC Review', 'Pending President Review'], true)) {
                 ActivityLog::logAction(Auth::id(), 'submitted', $createdArticle);
                 if ($user) {
                     app(\App\Services\WorkflowNotificationService::class)->notifyArticleSubmitted($createdArticle, $user);
@@ -1158,7 +1164,7 @@ class ExecutiveController extends Controller
             if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
                 return response()->json([
                     'success' => true,
-                    'message' => $targetStatus === 'Draft' ? 'Draft saved successfully.' : 'Article submitted and forwarded to Editor-in-Chief for approval.',
+                    'message' => $submittedSuccessMsg,
                     'article' => $createdArticle,
                 ], 201);
             }
@@ -1167,13 +1173,8 @@ class ExecutiveController extends Controller
                 return redirect()->route(request()->is('section-head*') ? 'section-head.submit-article' : 'executive.submit-article', ['tab' => 'drafts'])
                     ->with('success', 'Draft saved successfully.');
             }
-            if ($targetStatus === 'Pending EIC Review') {
-                return redirect()->route(request()->is('section-head*') ? 'section-head.manage-my-articles' : 'executive.manage-my-articles')
-                    ->with('success', 'Article submitted and forwarded to Editor-in-Chief for approval.');
-            }
-
-            return redirect()->route('executive.dashboard')
-                ->with('success', 'Article submitted successfully.');
+            return redirect()->route(request()->is('section-head*') ? 'section-head.manage-my-articles' : 'executive.manage-my-articles')
+                ->with('success', $submittedSuccessMsg);
 
         } catch (\Exception $e) {
             if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
@@ -1488,5 +1489,121 @@ class ExecutiveController extends Controller
         }
 
         return redirect()->back()->with('success', "Officer account {$statusLabel}.");
+    }
+
+    /**
+     * Media Desk View for President / Vice President (mirrors EIC/AEIC Media Desk)
+     */
+    public function mediaDesk(Request $request)
+    {
+        $this->authorizePresidentOrVp($request);
+
+        $userId = Auth::id() ?? 0;
+        $imageService = app(\App\Services\ArticleImageService::class);
+        $pending = ArticleImage::pendingEic()
+            ->where('uploader_id', '!=', $userId)
+            ->with(['uploader.role', 'headApprover.role'])
+            ->latest()
+            ->get();
+
+        $approved = ArticleImage::approved()
+            ->with(['uploader.role', 'headApprover.role', 'eicApprover.role', 'article'])
+            ->latest()
+            ->get();
+
+        $coverList = $pending->merge($approved)
+            ->map(fn ($item) => $imageService->formatForView($item))
+            ->values()
+            ->all();
+
+        if ($request->wantsJson() || $request->is('api/*')) {
+            return response()->json(['coverList' => $coverList]);
+        }
+
+        return view('executive.media-desk', compact('coverList'));
+    }
+
+    /**
+     * Approve visual artwork into publication library (President / Vice President)
+     */
+    public function approveMedia(int|string $id, Request $request)
+    {
+        $this->authorizePresidentOrVp($request);
+
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $image = ArticleImage::findOrFail($id);
+
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot review or approve your own visual asset.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
+        if (in_array(strtolower(trim((string) $image->status)), ['pending_head', 'pending', 'pending with head', 'pending review'], true)) {
+            $msg = 'This visual asset must be endorsed by its Section Head before executive approval.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
+        $imageService = app(\App\Services\ArticleImageService::class);
+        $imageService->approveByEic($image, $user);
+        ActivityLog::logAction($user->id, 'approved visual artwork');
+        app(\App\Services\WorkflowNotificationService::class)->notifyMediaApproved($image, $user);
+
+        Cache::forget('mpc_dashboard_stats');
+
+        if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Visual asset approved into publication library.',
+                'cover' => $imageService->formatForView($image),
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Visual asset approved into publication library.');
+    }
+
+    /**
+     * Return visual artwork for revision (President / Vice President)
+     */
+    public function returnMediaForRevision(int|string $id, Request $request)
+    {
+        $this->authorizePresidentOrVp($request);
+
+        $request->validate([
+            'remarks' => 'required|string',
+        ]);
+
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $image = ArticleImage::findOrFail($id);
+
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot return your own visual asset for revision.';
+            if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
+        $imageService = app(\App\Services\ArticleImageService::class);
+        $imageService->returnForRevision($image, $user, (string) $request->remarks);
+        ActivityLog::logAction($user->id, 'returned visual asset for revision');
+        app(\App\Services\WorkflowNotificationService::class)->notifyMediaRevision($image, $user, (string) $request->remarks);
+
+        if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Visual asset returned for revision.',
+                'cover' => $imageService->formatForView($image),
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Visual asset returned for revision.');
     }
 }

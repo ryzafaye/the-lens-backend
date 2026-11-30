@@ -242,7 +242,13 @@ class MpcController extends Controller
 
     public function mediaDesk()
     {
-        $pending = ArticleImage::whereIn('status', ['pending_head', 'pending', 'Pending with Head', 'Pending Review'])
+        $userId = Auth::id() ?? 0;
+        $pending = ArticleImage::whereIn('status', ['pending_head', 'pending', 'Pending with Head', 'Pending Review', 'revision_head', 'For Head Revision'])
+            ->where('uploader_id', '!=', $userId)
+            ->where(function ($q) {
+                $q->whereIn('image_type', ['photo', 'graphic', 'photos'])
+                    ->orWhereNull('image_type');
+            })
             ->with(['uploader.role', 'headApprover.role'])
             ->latest()
             ->get();
@@ -270,6 +276,14 @@ class MpcController extends Controller
         $user = Auth::user();
         $image = ArticleImage::findOrFail($id);
 
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot endorse or approve your own submitted visual asset.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
+
         $this->imageService->endorseByHead($image, $user);
         ActivityLog::logAction($user->id, 'endorsed visual asset to EIC');
         app(\App\Services\WorkflowNotificationService::class)->notifyMediaEndorsed($image, $user);
@@ -294,6 +308,14 @@ class MpcController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::user();
         $image = ArticleImage::findOrFail($id);
+
+        if ((int) $image->uploader_id === (int) $user->id) {
+            $msg = 'Unauthorized: You cannot return your own submitted visual asset for revision.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $msg], 403);
+            }
+            return redirect()->back()->with('error', $msg);
+        }
 
         $this->imageService->returnForRevision($image, $user, (string) $request->remarks);
         ActivityLog::logAction($user->id, 'returned visual asset for revision');
@@ -479,7 +501,7 @@ class MpcController extends Controller
         if ($draftId) {
             $editingDraft = Article::with(['category', 'user.role'])
                 ->where('user_id', Auth::id())
-                ->whereIn('status', ['Draft', 'For Revision'])
+                ->whereIn('status', ['Draft', 'For Revision', 'For Writer Revision', 'Returned for Revision', 'Revision'])
                 ->find($draftId);
         }
 
@@ -514,7 +536,17 @@ class MpcController extends Controller
 
         $validated = $request->validate($rules);
 
-        $status = $isDraft ? 'Draft' : 'Pending Review';
+        // Opinion articles have no section head; route directly to EIC/AEIC review
+        $category = Category::find($validated['category_id']);
+        $isOpinion = $category && stripos($category->name, 'opinion') !== false;
+        $status = $isDraft
+            ? 'Draft'
+            : ($isOpinion || strtolower(trim((string) $request->input('status'))) === 'pending eic review'
+                ? 'Pending EIC Review'
+                : 'Pending Review');
+        $submittedSuccessMsg = $isOpinion
+            ? 'Opinion submitted and forwarded directly to Editor-in-Chief review.'
+            : 'Article saved successfully.';
 
         if (!empty($validated['article_id'])) {
             $article = Article::where('id', $validated['article_id'])
@@ -544,7 +576,7 @@ class MpcController extends Controller
                 'remarks' => null,
             ]);
 
-            if ($status === 'Pending Review') {
+            if (in_array($status, ['Pending Review', 'Pending Head Review', 'Pending EIC Review', 'Pending President Review'], true)) {
                 ActivityLog::logAction(Auth::id(), 'submitted', $article);
                 /** @var \App\Models\User|null $actor */
                 $actor = Auth::user();
@@ -564,7 +596,7 @@ class MpcController extends Controller
                 'shares' => 0,
             ]);
 
-            if ($status === 'Pending Review') {
+            if (in_array($status, ['Pending Review', 'Pending Head Review', 'Pending EIC Review', 'Pending President Review'], true)) {
                 ActivityLog::logAction(Auth::id(), 'submitted', $article);
                 /** @var \App\Models\User|null $actor */
                 $actor = Auth::user();
@@ -577,12 +609,12 @@ class MpcController extends Controller
         if ($request->wantsJson() || $request->is('api/*')) {
             return response()->json([
                 'success' => true,
-                'message' => 'Article saved successfully.',
+                'message' => $isDraft ? 'Draft saved successfully.' : $submittedSuccessMsg,
                 'article' => $article,
             ]);
         }
 
-        return redirect()->route('mpc.manage-my-articles')->with('success', 'Article saved successfully.');
+        return redirect()->route('mpc.manage-my-articles')->with('success', $submittedSuccessMsg);
     }
 
     public function destroyDraft($id)
@@ -750,35 +782,11 @@ class MpcController extends Controller
 
     public function returnArticleForRevision(Request $request, $id)
     {
-        $request->validate([
-            'remarks' => 'required|string',
-        ]);
-
-        $article = Article::findOrFail($id);
-        $article->update([
-            'status' => 'Pending EIC Review',
-            'remarks' => $request->remarks,
-        ]);
-
-        ActivityLog::logAction(Auth::id(), 'returned for revision', $article);
-        /** @var \App\Models\User|null $reviewer */
-        $reviewer = Auth::user();
-        if ($reviewer) {
-            app(\App\Services\WorkflowNotificationService::class)->notifyArticleRevision($article, $reviewer, (string) $request->remarks, 'Pending EIC Review');
+        $msg = 'Unauthorized: Media & Public Communications handles publishing only and cannot return articles for revision.';
+        if ($request->wantsJson() || $request->ajax() || $request->is('api/*')) {
+            return response()->json(['success' => false, 'message' => $msg], 403);
         }
-
-        Cache::forget('mpc_dashboard_stats');
-        Cache::forget('mpc_dashboard_pending_articles');
-        Cache::forget('mpc_dashboard_published_articles');
-        Cache::forget('eic_dashboard_stats');
-        Cache::forget('eic_review_articles_newest');
-        Cache::forget('eic_review_articles_oldest');
-
-        if ($request->wantsJson() || $request->ajax()) {
-            return response()->json(['success' => true, 'message' => 'Article returned to Editor-in-Chief for revision.']);
-        }
-
-        return redirect()->back()->with('success', 'Article returned to Editor-in-Chief for revision.');
+        abort(403, $msg);
     }
 
     public function profileSettings()
