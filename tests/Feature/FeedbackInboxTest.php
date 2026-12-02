@@ -66,7 +66,7 @@ class FeedbackInboxTest extends TestCase
             'is_read' => false,
         ]);
 
-        $listResponse = $this->actingAs($eic)->getJson('/api/eic/feedback-inbox');
+        $listResponse = $this->actingAs($eic)->getJson('/api/officer/feedback-inbox');
         $listResponse->assertStatus(200)
             ->assertJsonCount(1, 'feedbacks')
             ->assertJsonFragment([
@@ -76,7 +76,7 @@ class FeedbackInboxTest extends TestCase
                 'isRead' => false,
             ]);
 
-        $readResponse = $this->actingAs($eic)->patchJson("/api/eic/feedback-inbox/{$feedback->id}/read");
+        $readResponse = $this->actingAs($eic)->patchJson("/api/officer/feedback-inbox/{$feedback->id}/read");
         $readResponse->assertStatus(200)
             ->assertJson([
                 'success' => true,
@@ -108,7 +108,7 @@ class FeedbackInboxTest extends TestCase
             'is_read' => false,
         ]);
 
-        $listResponse = $this->actingAs($president)->getJson('/api/executive/feedback-inbox');
+        $listResponse = $this->actingAs($president)->getJson('/api/officer/feedback-inbox');
         $listResponse->assertStatus(200)
             ->assertJsonCount(1, 'feedbacks')
             ->assertJsonFragment([
@@ -118,7 +118,7 @@ class FeedbackInboxTest extends TestCase
                 'isRead' => false,
             ]);
 
-        $readResponse = $this->actingAs($president)->patchJson("/api/executive/feedback-inbox/{$feedback->id}/read");
+        $readResponse = $this->actingAs($president)->patchJson("/api/officer/feedback-inbox/{$feedback->id}/read");
         $readResponse->assertStatus(200)
             ->assertJson([
                 'success' => true,
@@ -142,7 +142,7 @@ class FeedbackInboxTest extends TestCase
             'password' => bcrypt('password123'),
         ]);
 
-        $response = $this->actingAs($treasurer)->getJson('/api/executive/feedback-inbox');
+        $response = $this->actingAs($treasurer)->getJson('/api/officer/feedback-inbox');
         $response->assertStatus(403);
     }
 }

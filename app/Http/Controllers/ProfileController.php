@@ -82,6 +82,7 @@ class ProfileController extends Controller
         $user->save();
         Auth::setUser($user);
         \App\Auth\CachedEloquentUserProvider::clearCache($user->id);
+        \Illuminate\Support\Facades\Cache::forget('active_users_composer_list');
 
         if ($request->wantsJson()) {
             $effectiveAvatar = $avatarUrl ?? $user->profile_picture_url ?? $user->avatar_url;
@@ -263,6 +264,7 @@ class ProfileController extends Controller
         $user->save();
         Auth::setUser($user);
         \App\Auth\CachedEloquentUserProvider::clearCache($user->id);
+        \Illuminate\Support\Facades\Cache::forget('active_users_composer_list');
 
         if ($request->wantsJson()) {
             return response()->json([

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Feature;
 
 use App\Models\Role;
@@ -20,112 +22,53 @@ class ExecutiveTransparencyRbacTest extends TestCase
         $this->seed(\Database\Seeders\DatabaseSeeder::class);
     }
 
-    public function test_auditor_and_treasurer_can_access_transparency()
+    public function test_auditor_and_treasurer_can_access_transparency(): void
     {
-        $auditorRole = Role::where('role_name', 'Auditor')->firstOrFail();
-        $auditor = User::create([
-            'role_id' => $auditorRole->id,
-            'full_name' => 'Auditor User',
-            'student_number' => '2024-99001-BN-0',
-            'email' => 'auditor_rbac@lens.test',
-            'password' => bcrypt('password123'),
-            'account_status' => 'active',
-        ]);
+        $auditor = User::where('student_number', '2026-00007-BN-0')->firstOrFail();
+        $treasurer = User::where('student_number', '2026-00006-BN-0')->firstOrFail();
 
-        $response = $this->actingAs($auditor)->getJson('/api/executive/transparency');
-        $response->assertOk();
-
-        $treasurerRole = Role::where('role_name', 'Treasurer')->firstOrFail();
-        $treasurer = User::create([
-            'role_id' => $treasurerRole->id,
-            'full_name' => 'Treasurer User',
-            'student_number' => '2024-99002-BN-0',
-            'email' => 'treasurer_rbac@lens.test',
-            'password' => bcrypt('password123'),
-            'account_status' => 'active',
-        ]);
-
-        $response = $this->actingAs($treasurer)->getJson('/api/executive/transparency');
-        $response->assertOk();
+        $this->actingAs($auditor)->getJson('/api/officer/transparency')->assertOk();
+        $this->actingAs($treasurer)->getJson('/api/officer/transparency')->assertOk();
     }
 
-    public function test_non_auditor_treasurer_executives_cannot_access_transparency()
+    public function test_non_auditor_treasurer_officers_cannot_access_transparency(): void
     {
-        $presidentRole = Role::where('role_name', 'President')->firstOrFail();
-        $president = User::create([
-            'role_id' => $presidentRole->id,
-            'full_name' => 'President User',
-            'student_number' => '2024-99003-BN-0',
-            'email' => 'president_rbac@lens.test',
-            'password' => bcrypt('password123'),
-            'account_status' => 'active',
-        ]);
+        $president = User::where('student_number', '2026-00001-BN-0')->firstOrFail();
+        $eic = User::where('student_number', '2026-00010-BN-0')->firstOrFail();
+        $mpcHead = User::where('student_number', '2026-00017-BN-0')->firstOrFail();
 
-        $response = $this->actingAs($president)->getJson('/api/executive/transparency');
-        $response->assertStatus(403);
+        $this->actingAs($president)->getJson('/api/officer/transparency')->assertStatus(403);
+        $this->actingAs($eic)->getJson('/api/officer/transparency')->assertStatus(403);
+        $this->actingAs($mpcHead)->getJson('/api/officer/transparency')->assertStatus(403);
     }
 
-    public function test_executive_dashboard_includes_top_journalists()
+    public function test_any_officer_can_access_unified_officer_dashboard_and_staffer_submissions(): void
     {
-        $auditorRole = Role::where('role_name', 'Auditor')->firstOrFail();
-        $auditor = User::create([
-            'role_id' => $auditorRole->id,
-            'full_name' => 'Auditor User',
-            'student_number' => '2024-99004-BN-0',
-            'email' => 'auditor_rbac2@lens.test',
-            'password' => bcrypt('password123'),
-            'account_status' => 'active',
-        ]);
+        $auditor = User::where('student_number', '2026-00007-BN-0')->firstOrFail();
+        $president = User::where('student_number', '2026-00001-BN-0')->firstOrFail();
 
-        $response = $this->actingAs($auditor)->getJson('/api/executive/dashboard');
-        $response->assertOk();
-        $response->assertJsonStructure([
-            'metrics',
-            'pendingArticles',
-            'myRecentArticles',
-            'financialRecords',
-            'publishedArticles',
-            'recentActivities',
-            'topJournalists',
-            'isPresOrVp',
-        ]);
-        $this->assertFalse($response->json('isPresOrVp'));
-        $this->assertEmpty($response->json('pendingArticles'));
+        $this->actingAs($auditor)->getJson('/api/officer/dashboard')
+            ->assertOk()
+            ->assertJsonStructure(['user', 'metrics', 'pendingSubmissions', 'recentPublished', 'recentActivities']);
+
+        $this->actingAs($president)->getJson('/api/officer/staffer-submissions')
+            ->assertOk()
+            ->assertJsonStructure(['submissions', 'categories', 'pendingCount']);
     }
 
-    public function test_president_dashboard_has_is_pres_or_vp_and_can_review_articles()
+    public function test_staffer_cannot_access_officer_routes(): void
     {
-        $presidentRole = Role::where('role_name', 'President')->firstOrFail();
-        $president = User::create([
-            'role_id' => $presidentRole->id,
-            'full_name' => 'President User',
-            'student_number' => '2024-99005-BN-0',
-            'email' => 'pres_dash@lens.test',
-            'password' => bcrypt('password123'),
-            'account_status' => 'active',
-        ]);
-
-        $dashResponse = $this->actingAs($president)->getJson('/api/executive/dashboard');
-        $dashResponse->assertOk();
-        $this->assertTrue($dashResponse->json('isPresOrVp'));
-
-        $reviewResponse = $this->actingAs($president)->getJson('/api/executive/review-articles');
-        $reviewResponse->assertOk();
-    }
-
-    public function test_non_president_executives_cannot_review_articles()
-    {
-        $auditorRole = Role::where('role_name', 'Auditor')->firstOrFail();
-        $auditor = User::create([
-            'role_id' => $auditorRole->id,
-            'full_name' => 'Auditor User',
+        $stafferRole = Role::firstOrCreate(['role_name' => 'Staffer']);
+        $staffer = User::create([
+            'role_id' => $stafferRole->id,
+            'full_name' => 'Staffer RBAC Tester',
             'student_number' => '2024-99006-BN-0',
-            'email' => 'auditor_norev@lens.test',
+            'email' => 'staffer_rbac@lens.test',
             'password' => bcrypt('password123'),
             'account_status' => 'active',
         ]);
 
-        $response = $this->actingAs($auditor)->getJson('/api/executive/review-articles');
-        $response->assertStatus(403);
+        $this->actingAs($staffer)->getJson('/api/officer/dashboard')->assertStatus(403);
+        $this->actingAs($staffer)->getJson('/api/officer/transparency')->assertStatus(403);
     }
 }

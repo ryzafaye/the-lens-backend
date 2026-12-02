@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -97,14 +98,21 @@ class User extends Authenticatable
         return $this->hasMany(ArticleImage::class, 'uploader_id');
     }
 
-    public function headApprovedImages(): HasMany
+    public function approvedImages(): HasMany
     {
-        return $this->hasMany(ArticleImage::class, 'head_approved_by');
+        return $this->hasMany(ArticleImage::class, 'approved_by');
     }
 
-    public function eicApprovedImages(): HasMany
+    public function approvedArticles(): HasMany
     {
-        return $this->hasMany(ArticleImage::class, 'eic_approved_by');
+        return $this->hasMany(Article::class, 'approved_by');
+    }
+
+    public function coAuthoredArticles(): BelongsToMany
+    {
+        return $this->belongsToMany(Article::class, 'article_authors')
+            ->withPivot('position')
+            ->withTimestamps();
     }
 
     public function financialRecords(): HasMany

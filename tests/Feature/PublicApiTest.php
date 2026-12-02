@@ -17,9 +17,8 @@ class PublicApiTest extends TestCase
     {
         parent::setUp();
 
-        $role = Role::firstOrCreate(['id' => 1], [
-            'role_name' => 'Writer',
-            'dashboard_route' => 'writer.dashboard',
+        $role = Role::firstOrCreate([
+            'role_name' => 'Staffer',
         ]);
 
         $this->user = User::create([
@@ -121,39 +120,53 @@ class PublicApiTest extends TestCase
             ->assertJsonPath('likes', $initialLikes);
     }
 
-    public function test_public_archives_api_returns_only_archived_or_four_year_old_articles(): void
+    public function test_public_archives_and_search_cover_three_year_cutoff_and_archived_published_articles(): void
     {
         $officerArchived = Article::create([
-            'title' => 'Officer Archived Dispatch',
-            'slug' => 'officer-archived-dispatch',
+            'title' => 'Campus Archived Dispatch',
+            'slug' => 'campus-archived-dispatch',
             'excerpt' => 'Archived manually by officers.',
             'content' => '<p>Archived content.</p>',
-            'status' => 'archived',
+            'status' => 'Published',
             'user_id' => $this->user->id,
             'category_id' => $this->category->id,
             'is_archived' => true,
+            'archived_at' => now()->subDays(2),
             'published_at' => now()->subDays(5),
         ]);
 
         $agedArticle = Article::create([
-            'title' => 'Four Year Old Dispatch',
-            'slug' => 'four-year-old-dispatch',
-            'excerpt' => 'Automatically archived due to 4-year age.',
+            'title' => 'Campus Three Year Old Dispatch',
+            'slug' => 'campus-three-year-old-dispatch',
+            'excerpt' => 'Automatically archived due to 3-year age.',
             'content' => '<p>Old published content.</p>',
             'status' => 'Published',
             'user_id' => $this->user->id,
             'category_id' => $this->category->id,
             'is_archived' => false,
-            'published_at' => now()->subYears(4)->subDay(),
+            'published_at' => now()->subYears(3)->subDay(),
         ]);
 
-        $response = $this->getJson('/api/public/archives?category=News');
+        $unpublishedHidden = Article::create([
+            'title' => 'Campus Unpublished Story',
+            'slug' => 'campus-unpublished-story',
+            'excerpt' => 'Should stay hidden from search and direct view.',
+            'content' => '<p>Private.</p>',
+            'status' => 'Unpublished',
+            'user_id' => $this->user->id,
+            'category_id' => $this->category->id,
+            'is_archived' => false,
+            'published_at' => null,
+        ]);
+
+        $response = $this->getJson('/api/public/archive?category=News');
         $response->assertOk()
             ->assertJsonStructure([
                 'props' => [
                     'articles',
                     'pagination',
                     'categories',
+                    'years',
                     'filters',
                     'total',
                 ],
@@ -163,13 +176,29 @@ class PublicApiTest extends TestCase
         $this->assertContains($officerArchived->id, $ids);
         $this->assertContains($agedArticle->id, $ids);
         $this->assertNotContains($this->article->id, $ids);
+        $this->assertNotContains($unpublishedHidden->id, $ids);
 
+        // Public search covers both active published and archived published articles
         $searchRes = $this->getJson('/api/public/search?q=Campus');
         $searchRes->assertOk();
-        $searchIds = collect($searchRes->json('props.articles'))->pluck('id')->all();
+        $searchArticles = collect($searchRes->json('props.articles'));
+        $searchIds = $searchArticles->pluck('id')->all();
         $this->assertContains($this->article->id, $searchIds);
-        $this->assertNotContains($officerArchived->id, $searchIds);
-        $this->assertNotContains($agedArticle->id, $searchIds);
+        $this->assertContains($officerArchived->id, $searchIds);
+        $this->assertContains($agedArticle->id, $searchIds);
+        $this->assertNotContains($unpublishedHidden->id, $searchIds);
+
+        $archivedHit = $searchArticles->firstWhere('id', $officerArchived->id);
+        $this->assertTrue((bool) ($archivedHit['isArchived'] ?? false));
+
+        // Archived published articles stay directly readable with isArchived = true
+        $directArchived = $this->getJson('/api/public/article/' . $officerArchived->slug);
+        $directArchived->assertOk()
+            ->assertJsonPath('props.article.id', $officerArchived->id)
+            ->assertJsonPath('props.article.isArchived', true);
+
+        // Unpublished / draft / trashed articles return 404 directly
+        $this->getJson('/api/public/article/' . $unpublishedHidden->slug)->assertNotFound();
 
         $favRes = $this->postJson('/api/public/favorites', [
             'ids' => [$this->article->id, $officerArchived->id],
@@ -205,11 +234,11 @@ class PublicApiTest extends TestCase
 
     public function test_public_officers_api_returns_safe_officers_list(): void
     {
-        $presRole = Role::create([
+        $presRole = Role::firstOrCreate([
             'role_name' => 'President',
         ]);
 
-        $vpRole = Role::create([
+        $vpRole = Role::firstOrCreate([
             'role_name' => 'Executive Vice President',
         ]);
 

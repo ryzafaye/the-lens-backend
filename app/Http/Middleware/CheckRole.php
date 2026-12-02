@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Middleware;
 
+use App\Services\RolePermissionService;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -10,16 +13,17 @@ class CheckRole
 {
     public function handle(Request $request, Closure $next, ...$roles)
     {
-        // If unauthenticated, redirect to the login page
         if (!Auth::check()) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json(['message' => 'Unauthenticated.'], 401);
+            }
             return redirect('/login');
         }
 
         /** @var \App\Models\User $user */
         $user = Auth::user();
 
-        // Enforce account deactivation check
-        if ($user && (method_exists($user, 'isDeactivated') ? $user->isDeactivated() : (strtolower(trim((string)($user->account_status ?? ''))) === 'deactivated'))) {
+        if ($user && ($user->isDeactivated() || strtolower(trim((string) ($user->account_status ?? ''))) === 'deactivated')) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
@@ -27,9 +31,7 @@ class CheckRole
             $deactivatedMessage = 'Your account has been deactivated. Please contact an administrator.';
 
             if ($request->expectsJson() || $request->is('api/*')) {
-                return response()->json([
-                    'message' => $deactivatedMessage,
-                ], 403);
+                return response()->json(['message' => $deactivatedMessage], 403);
             }
 
             return redirect('/login')->withErrors([
@@ -37,83 +39,41 @@ class CheckRole
             ]);
         }
 
-        // Eager load role relationship if not already loaded
-        if (!$user->relationLoaded('role') || $user->role === null) {
-            $user->load('role');
-        }
+        $userRole = RolePermissionService::resolveRoleName($user);
+        foreach ($roles as $roleRule) {
+            $rule = strtolower(trim((string) $roleRule));
 
-        // Retrieve the authenticated user's role
-        $userRole = $user->role->role_name ?? ($user->role_name ?? (is_string($user->role) ? $user->role : ''));
-        $userRoleLower = strtolower(trim((string)$userRole));
-        $rolesLower = array_map(fn($r) => strtolower(trim((string)$r)), $roles);
+            if ($rule === 'officer' && RolePermissionService::isOfficer($user)) {
+                return $next($request);
+            }
 
-        // If the user's role is in the authorized roles list, allow the request
-        if (in_array($userRole, $roles) || in_array($userRoleLower, $rolesLower)) {
-            return $next($request);
-        }
+            if ($rule === 'staffer' && RolePermissionService::isStaffer($user)) {
+                return $next($request);
+            }
 
-        // Broad check for Writer roles (Writer, Staff Writer, News Writer, etc.)
-        if (in_array('Writer', $roles) || in_array('writer', $rolesLower)) {
-            if (str_contains($userRoleLower, 'writer')) {
+            if ($rule === 'account_manager' && RolePermissionService::canManageAccounts($user)) {
+                return $next($request);
+            }
+
+            if ($rule === 'transparency' && RolePermissionService::canManageTransparency($user)) {
+                return $next($request);
+            }
+
+            if ($rule === 'feedback' && RolePermissionService::canViewFeedback($user)) {
+                return $next($request);
+            }
+
+            if ($userRole !== '' && strcasecmp($userRole, trim((string) $roleRule)) === 0) {
                 return $next($request);
             }
         }
 
-        // Allow any Chief / EIC role if Editor-in-Chief or Associate Editor-in-Chief is among authorized roles
-        if (
-            in_array('Editor-in-Chief', $roles) ||
-            in_array('Associate Editor-in-Chief', $roles) ||
-            in_array('editor-in-chief', $rolesLower) ||
-            in_array('associate editor-in-chief', $rolesLower)
-        ) {
-            if (str_contains($userRoleLower, 'chief') || str_contains($userRoleLower, 'eic')) {
-                return $next($request);
-            }
+        if ($request->expectsJson() || $request->is('api/*')) {
+            return response()->json([
+                'message' => 'Access Denied: Your account role does not have permission to access this resource.',
+            ], 403);
         }
 
-        // Broad check for Media and Public Communications (M&PC) Head and Associate roles
-        if (
-            in_array('Media and Public Communications Head', $roles) ||
-            in_array('Associate Media and Public Communications Head', $roles) ||
-            in_array('M&PC Head', $roles) ||
-            in_array('Associate M&PC Head', $roles) ||
-            in_array('media and public communications head', $rolesLower) ||
-            in_array('associate media and public communications head', $rolesLower) ||
-            in_array('m&pc head', $rolesLower) ||
-            in_array('associate m&pc head', $rolesLower)
-        ) {
-            if (str_contains($userRoleLower, 'm&pc') || str_contains($userRoleLower, 'media and public')) {
-                return $next($request);
-            }
-        }
-
-        // Broad check for Media Team, Photojournalist, and Photojournalist Head roles
-        if (
-            in_array('Media Team', $roles) ||
-            in_array('media team', $rolesLower) ||
-            in_array('Photojournalist', $roles) ||
-            in_array('photojournalist', $rolesLower) ||
-            in_array('Photojournalist Head', $roles) ||
-            in_array('photojournalist head', $rolesLower) ||
-            in_array('Media & Communication', $roles) ||
-            in_array('media & communication', $rolesLower)
-        ) {
-            if (str_contains($userRoleLower, 'media') || str_contains($userRoleLower, 'photojournalist')) {
-                return $next($request);
-            }
-        }
-
-        // If unauthorized, abort 403 if authenticated, or redirect to login
-        if (Auth::check()) {
-            abort(403, 'Access Denied: Your account role does not have permission to access this page.');
-        }
-
-        Auth::logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-        
-        return redirect('/login')->withErrors([
-            'student_number' => 'Access Denied: Your account role does not have permission to access this page.',
-        ]);
+        abort(403, 'Access Denied: Your account role does not have permission to access this page.');
     }
 }

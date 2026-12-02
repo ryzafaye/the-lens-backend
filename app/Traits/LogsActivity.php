@@ -16,9 +16,9 @@ trait LogsActivity
      * @param int|string|null $userId Defaults to Auth::id() if omitted
      * @return ActivityLog
      */
-    protected function logActivity(string $action, ?Model $entity = null, $userId = null): ActivityLog
+    protected function logActivity(string $action, ?Model $entity = null, $userId = null, ?string $remarks = null): ActivityLog
     {
-        return ActivityLog::logAction($userId ?? Auth::id(), $action, $entity);
+        return ActivityLog::logAction($userId ?? Auth::id(), $action, $entity, $remarks);
     }
 }
 

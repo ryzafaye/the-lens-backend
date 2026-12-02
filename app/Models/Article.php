@@ -4,16 +4,22 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
 class Article extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'user_id',
+        'created_by',
+        'approved_by',
         'title',
         'slug',
         'category_id',
@@ -21,6 +27,8 @@ class Article extends Model
         'content',
         'status',
         'is_archived',
+        'archived_at',
+        'is_featured',
         'views',
         'likes',
         'shares',
@@ -30,7 +38,9 @@ class Article extends Model
 
     protected $casts = [
         'published_at' => 'datetime',
+        'archived_at' => 'datetime',
         'is_archived' => 'boolean',
+        'is_featured' => 'boolean',
     ];
 
     /**
@@ -82,18 +92,24 @@ class Article extends Model
         // Replace non-breaking spaces
         $text = str_replace(["&nbsp;", "\u{00A0}"], ' ', $text);
 
-        // 3. Remove all empty <div><br></div>, <p><br></p>, and raw <br> empty lines completely
-        $text = preg_replace('/<(?:div|p)[^>]*>\s*(?:<br\s*\/?>)?\s*<\/(?:div|p)>/i', '', $text);
-        $text = preg_replace('/<div[^>]*><br\s*\/?>/i', '', $text);
+        // Replace Google Docs weight-normal bold wrapper & MS Office conditional comments
+        $text = preg_replace('/<!--\[if[^\]]*\]>[\s\S]*?<!\[endif\]-->/i', '', $text);
+        $text = preg_replace('/<!--[\s\S]*?-->/', '', $text);
+        $text = preg_replace('/<b\b[^>]*font-weight\s*:\s*normal[^>]*>(.*?)<\/b>/is', '$1', $text);
+        $text = preg_replace('/<b\b[^>]*docs-internal-guid[^>]*>(.*?)<\/b>/is', '$1', $text);
+
+        // 3. Preserve internal blank paragraph lines as double-newline separators
+        $text = preg_replace('/<(?:div|p)[^>]*>\s*(?:<br\s*\/?>|\s)*<\/(?:div|p)>/i', "\n\n", $text);
+        $text = preg_replace('/<div[^>]*><br\s*\/?>/i', "\n\n", $text);
 
         // 4. Normalize align="center|right|justify|left" attributes to style="text-align: ..."
-        $text = preg_replace_callback('/\\balign\\s*=\\s*["\']?(center|right|justify|left)["\']?/i', function ($m) {
-            return 'style="text-align: ' . strtolower($m[1]) . ';"';
+        $text = preg_replace_callback('/\\balign\\s*=\\s*(["\']?)(center|right|justify|left)\\1/i', function ($m) {
+            return 'style="text-align: ' . strtolower($m[2]) . ';"';
         }, $text);
 
-        // 5. Sanitize style attributes to keep ONLY text-align and margin-left / padding-left
-        $text = preg_replace_callback('/\\bstyle\\s*=\\s*["\']([^"\']*)["\']/i', function ($m) {
-            $rawStyle = $m[1];
+        // 5. Sanitize style attributes (matched quotes so nested single quotes in font names never split)
+        $text = preg_replace_callback('/\\bstyle\\s*=\\s*(["\'])((?:(?!\\1)[\\s\\S])*)\\1/i', function ($m) {
+            $rawStyle = $m[2];
             $kept = [];
             if (preg_match('/text-align\\s*:\\s*(center|right|justify|left)/i', $rawStyle, $match)) {
                 $kept[] = 'text-align: ' . strtolower($match[1]) . ';';
@@ -103,6 +119,10 @@ class Article extends Model
             }
             return !empty($kept) ? 'style="' . implode(' ', $kept) . '"' : '';
         }, $text);
+
+        // Strip external MS Word / Google Docs HTML attributes (class, id, dir, lang, face, size, color, bgcolor, data-*)
+        $text = preg_replace('/\s+(?:class|id|dir|lang|face|size|color|bgcolor|valign|border|data-[\w-]+)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $text);
+        $text = preg_replace('/<(\w+)\s+>/', '<$1>', $text);
 
         // 6. Convert any <div> wrapper to semantic <p>
         $text = preg_replace_callback('/<div(\s+[^>]*)?>(.*?)<\/div>/is', function ($m) {
@@ -129,8 +149,9 @@ class Article extends Model
         $text = preg_replace('/^(?:\s*<p[^>]*>\s*<\/p>)+/i', '', $text);
         $text = preg_replace('/(?:\s*<p[^>]*>\s*<\/p>)+$/i', '', $text);
 
-        // Normalize carriage returns
+        // Normalize carriage returns and collapse excessive consecutive blank lines
         $text = str_replace(["\r\n", "\r"], "\n", $text);
+        $text = preg_replace('/\n{3,}/', "\n\n", $text);
 
         return trim($text);
     }
@@ -182,55 +203,12 @@ class Article extends Model
     {
         try {
             Cache::forget('public_home_data_web');
-            Cache::put('article_workflow_cache_v', ((int) Cache::get('article_workflow_cache_v', 1)) + 1, 86400);
             Cache::forget('public_home_data_api');
             Cache::forget('public_categories_all');
             Cache::forget('all_categories');
             Cache::forget('all_categories_map_id_name');
-            Cache::forget('all_articles_for_management');
-            Cache::forget('eic_articles_for_management');
-            Cache::forget('eic_dashboard_stats');
-            Cache::forget('eic_dashboard_pending_articles');
-            Cache::forget('eic_dashboard_published_articles');
-            Cache::forget('eic_review_articles_newest');
-            Cache::forget('eic_review_articles_oldest');
-            Cache::forget('exec_dashboard_pending_pres_vp');
-            Cache::forget('exec_dashboard_pending_all');
-            Cache::forget('exec_review_articles_all_newest');
-            Cache::forget('exec_review_articles_all_oldest');
-            Cache::forget('mpc_dashboard_stats');
-            Cache::forget('mpc_dashboard_pending_articles');
-            Cache::forget('mpc_dashboard_published_articles');
-            Cache::forget('section_head_dashboard_recent_activities');
-
-            $headUsers = \App\Models\User::whereHas('role', function ($q) {
-                $q->where('role_name', 'like', '%Editor%')
-                  ->orWhere('role_name', 'like', '%Head%')
-                  ->orWhere('role_name', 'like', '%Section%')
-                  ->orWhere('role_name', 'like', '%President%')
-                  ->orWhere('role_name', 'like', '%VP%');
-            })->pluck('id');
-
-            foreach ($headUsers as $hid) {
-                Cache::forget("section_head_review_cat_counts_{$hid}");
-                Cache::forget("section_head_dashboard_stats_{$hid}");
-                Cache::forget("section_head_dashboard_stats_{$hid}_all");
-                Cache::forget("section_head_dashboard_pending_{$hid}");
-                Cache::forget("section_head_dashboard_pending_{$hid}_all");
-                Cache::forget("section_head_recent_articles_{$hid}");
-                Cache::forget("section_head_review_articles_{$hid}_all_newest");
-                Cache::forget("section_head_review_articles_{$hid}_all_oldest");
-                Cache::forget("section_head_revision_articles_{$hid}_all_newest");
-                Cache::forget("section_head_revision_articles_{$hid}_all_oldest");
-                if ($article && $article->category_id) {
-                    Cache::forget("section_head_review_articles_{$hid}_{$article->category_id}_newest");
-                    Cache::forget("section_head_review_articles_{$hid}_{$article->category_id}_oldest");
-                    Cache::forget("section_head_revision_articles_{$hid}_{$article->category_id}_newest");
-                    Cache::forget("section_head_revision_articles_{$hid}_{$article->category_id}_oldest");
-                    Cache::forget("section_head_dashboard_stats_{$hid}_{$article->category_id}");
-                    Cache::forget("section_head_dashboard_pending_{$hid}_{$article->category_id}");
-                }
-            }
+            Cache::put('article_workflow_cache_v', ((int) Cache::get('article_workflow_cache_v', 1)) + 1, 86400);
+            Cache::put('public_articles_cache_v', ((int) Cache::get('public_articles_cache_v', 1)) + 1, 86400);
 
             if ($article) {
                 if ($article->slug) {
@@ -241,19 +219,9 @@ class Article extends Model
                 }
                 if ($article->user_id) {
                     Cache::forget("writer_manage_articles_{$article->user_id}");
-                    Cache::forget("writer_recent_articles_{$article->user_id}");
-                    Cache::forget("writer_top_articles_{$article->user_id}");
-                    Cache::forget("writer_dashboard_stats_{$article->user_id}");
-                    Cache::forget("writer_drafts_{$article->user_id}");
-                    Cache::forget("section_head_manage_articles_{$article->user_id}");
                 }
                 if ($article->category_id) {
                     Cache::forget("public_category_articles_{$article->category_id}");
-                    Cache::forget("exec_dashboard_pending_{$article->category_id}");
-                    Cache::forget("exec_review_articles_{$article->category_id}_newest");
-                    Cache::forget("exec_review_articles_{$article->category_id}_oldest");
-                    Cache::forget("section_head_dashboard_published_{$article->category_id}");
-                    Cache::forget("section_head_dashboard_journalists_{$article->category_id}");
                 }
             }
         } catch (\Throwable $e) {}
@@ -384,9 +352,98 @@ class Article extends Model
         return $this->endorser;
     }
 
-    public function user()
+    public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function authors(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'article_authors')
+            ->withPivot('position')
+            ->orderBy('article_authors.position')
+            ->withTimestamps();
+    }
+
+    /**
+     * Synchronize ordered author IDs on article_authors and keep primary user_id aligned.
+     *
+     * @param array<int|string> $authorIds
+     */
+    public function syncAuthors(array $authorIds): void
+    {
+        $cleanIds = collect($authorIds)
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values();
+
+        if ($cleanIds->isEmpty() && $this->user_id) {
+            $cleanIds = collect([(int) $this->user_id]);
+        }
+
+        if ($cleanIds->isEmpty()) {
+            return;
+        }
+
+        $primaryId = $cleanIds->first();
+        if ((int) $this->user_id !== $primaryId) {
+            $this->user_id = $primaryId;
+            $this->save();
+        }
+
+        $syncPayload = [];
+        foreach ($cleanIds as $idx => $id) {
+            $syncPayload[$id] = ['position' => $idx];
+        }
+
+        $this->authors()->sync($syncPayload);
+    }
+
+    /**
+     * Resolve ordered authors collection falling back to primary user.
+     */
+    public function resolvedAuthors(): Collection
+    {
+        $authors = $this->relationLoaded('authors') ? $this->authors : collect();
+        if ($authors->isNotEmpty()) {
+            return $authors->values();
+        }
+        return $this->user ? collect([$this->user]) : collect();
+    }
+
+    /**
+     * Format author names into a clean human-readable byline string.
+     */
+    public function formatAuthorsByline(?string $fallback = 'The Lens Member'): ?string
+    {
+        $names = $this->resolvedAuthors()
+            ->pluck('full_name')
+            ->filter(fn ($n) => !empty($n))
+            ->values();
+
+        if ($names->isEmpty()) {
+            return $fallback;
+        }
+        if ($names->count() === 1) {
+            return $names->first();
+        }
+        if ($names->count() === 2) {
+            return $names->get(0) . ' & ' . $names->get(1);
+        }
+
+        $last = $names->pop();
+        return $names->implode(', ') . ', & ' . $last;
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
     }
 
     public function category()
@@ -405,15 +462,15 @@ class Article extends Model
     }
 
     /**
-     * Cutoff timestamp at which published articles automatically move into archives (4 years).
+     * Cutoff timestamp at which published articles automatically move into archives (3 years).
      */
     public static function archiveCutoff(): \Illuminate\Support\Carbon
     {
-        return now()->subYears(4);
+        return now()->subYears(3);
     }
 
     /**
-     * Whether an article is archived (manually by officers or published >= 4 years ago).
+     * Whether an article is archived (manually by officers or published >= 3 years ago).
      */
     public function isEffectivelyArchived(): bool
     {
@@ -432,7 +489,7 @@ class Article extends Model
     }
 
     /**
-     * Scope to active public articles (published, not archived by officers, and under 4 years old).
+     * Scope to active public articles (published, not archived by officers, and under 3 years old).
      */
     public function scopePublicActive($query)
     {
@@ -451,15 +508,18 @@ class Article extends Model
     }
 
     /**
-     * Scope to archived public articles (moved to archive by officers or published 4+ years ago).
+     * Scope to archived public articles (published/legacy-archived with is_archived=true OR published 3+ years ago).
      */
     public function scopePublicArchived($query)
     {
         $cutoff = static::archiveCutoff();
 
         return $query->where(function ($q) use ($cutoff) {
-            $q->where('is_archived', true)
-              ->orWhereRaw('LOWER(status) = ?', ['archived'])
+            $q->whereRaw('LOWER(status) = ?', ['archived'])
+              ->orWhere(function ($pubArchived) {
+                  $pubArchived->whereRaw('LOWER(status) = ?', ['published'])
+                              ->where('is_archived', true);
+              })
               ->orWhere(function ($aged) use ($cutoff) {
                   $aged->whereRaw('LOWER(status) = ?', ['published'])
                        ->where(function ($dates) use ($cutoff) {
@@ -478,9 +538,6 @@ class Article extends Model
      */
     public function scopePublicReadable($query)
     {
-        return $query->where(function ($q) {
-            $q->whereRaw('LOWER(status) IN (?, ?)', ['published', 'archived'])
-              ->orWhere('is_archived', true);
-        });
+        return $query->whereRaw('LOWER(status) IN (?, ?)', ['published', 'archived']);
     }
 }

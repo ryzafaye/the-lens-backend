@@ -184,11 +184,23 @@ class DeactivatedAccountWorkflowTest extends TestCase
             || $homeResponse->json('props.featuredArticle.title') === 'Historic Campus Investigation'
         );
 
-        // 4. Accessible via Public Archives Search
-        $archivesResponse = $this->getJson('/api/public/archives?search=Historic');
+        // 4. Archived article by deactivated author is accessible via Public Archives Search
+        $archivedArticle = Article::create([
+            'user_id' => $deactivatedAuthor->id,
+            'category_id' => $this->newsCategory->id,
+            'title' => 'Historic Archive Chronicle',
+            'slug' => 'historic-archive-chronicle',
+            'excerpt' => 'Archived historical record.',
+            'content' => 'Full historical chronicle.',
+            'status' => 'archived',
+            'is_archived' => true,
+            'published_at' => now()->subYears(2),
+        ]);
+
+        $archivesResponse = $this->getJson('/api/public/archives?q=Historic');
         $archivesResponse->assertOk();
         $this->assertTrue(
-            collect($archivesResponse->json('props.articles'))->contains('title', 'Historic Campus Investigation')
+            collect($archivesResponse->json('props.articles'))->contains('title', 'Historic Archive Chronicle')
         );
     }
 

@@ -26,7 +26,27 @@ class ArticleCleanTextTest extends TestCase
         $cleaned2 = Article::cleanArticleBodyText($dirty2);
         $this->assertStringContainsString('<p>First paragraph.</p>', $cleaned2);
         $this->assertStringContainsString('<p>Second paragraph.</p>', $cleaned2);
+        $this->assertStringContainsString("\n\n", $cleaned2);
         $this->assertStringNotContainsString('<br', $cleaned2);
+
+        $gdocsPaste = '<b style="font-weight:normal;"><p>Plain sentence</p><p>With <strong>bold</strong> word.</p></b>';
+        $cleanedGdocs = Article::cleanArticleBodyText($gdocsPaste);
+        $this->assertStringNotContainsString('font-weight:normal', $cleanedGdocs);
+        $this->assertStringContainsString('Plain sentence', $cleanedGdocs);
+        $this->assertStringContainsString('<strong>bold</strong>', $cleanedGdocs);
+
+        $styledExternalHtml = '<p id="docs-internal-guid-123" class="MsoNormal" style="font-family: \'Comic Sans MS\', Arial; font-size: 24px; line-height: 2.5; color: #ff0000; background-color: #ffff00; letter-spacing: 3px; mso-line-height-rule: exactly;"><font face="Arial" color="red"><span style="font-family: Arial; background: yellow;"><strong>Bold headline</strong> and <em>italic detail</em></span></font></p><ul><li class="MsoListParagraph" style="font-family: Calibri; color: blue;">First bullet</li></ul>';
+        $cleanedExternal = Article::cleanArticleBodyText($styledExternalHtml);
+        $this->assertStringNotContainsString('Comic Sans', $cleanedExternal);
+        $this->assertStringNotContainsString('font-family', $cleanedExternal);
+        $this->assertStringNotContainsString('font-size', $cleanedExternal);
+        $this->assertStringNotContainsString('background-color', $cleanedExternal);
+        $this->assertStringNotContainsString('docs-internal-guid', $cleanedExternal);
+        $this->assertStringNotContainsString('MsoNormal', $cleanedExternal);
+        $this->assertStringNotContainsString('<font', $cleanedExternal);
+        $this->assertStringNotContainsString('<span', $cleanedExternal);
+        $this->assertStringContainsString('<p><strong>Bold headline</strong> and <em>italic detail</em></p>', $cleanedExternal);
+        $this->assertStringContainsString('<ul><li>First bullet</li></ul>', $cleanedExternal);
 
         $dirty3 = '<div>Line 1 with &lt;div&gt;&lt;br&gt;&lt;/div&gt; entity tags</div>';
         $cleaned3 = Article::cleanArticleBodyText($dirty3);

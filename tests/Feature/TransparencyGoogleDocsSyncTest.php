@@ -58,7 +58,7 @@ class TransparencyGoogleDocsSyncTest extends TestCase
         $docUrl = 'https://docs.google.com/document/d/1FinancialDocIdForTest20262027ABC/edit?usp=sharing';
 
         // 1. Store S.Y. 2026-2027 Google Doc
-        $createRes = $this->actingAs($auditor)->postJson('/api/executive/transparency', [
+        $createRes = $this->actingAs($auditor)->postJson('/api/officer/transparency', [
             'school_year' => 'S.Y. 2026 - 2027',
             'title' => 'S.Y. 2026-2027 Publication Financial Ledger',
             'google_doc_url' => $docUrl,
@@ -81,7 +81,7 @@ class TransparencyGoogleDocsSyncTest extends TestCase
             ->assertJsonPath('records.0.download_url', 'https://docs.google.com/document/d/1FinancialDocIdForTest20262027ABC/export?format=pdf');
 
         // 3. Reject second document for same School Year 2026-2027
-        $duplicateRes = $this->actingAs($treasurer)->postJson('/api/executive/transparency', [
+        $duplicateRes = $this->actingAs($treasurer)->postJson('/api/officer/transparency', [
             'school_year' => '2026-2027',
             'title' => 'Duplicate Document',
             'google_doc_url' => 'https://docs.google.com/document/d/1AnotherValidGoogleDocId999999/edit',
@@ -90,7 +90,7 @@ class TransparencyGoogleDocsSyncTest extends TestCase
             ->assertJsonValidationErrors('school_year');
 
         // 4. Reject non-Google Docs URL
-        $badUrlRes = $this->actingAs($treasurer)->postJson('/api/executive/transparency', [
+        $badUrlRes = $this->actingAs($treasurer)->postJson('/api/officer/transparency', [
             'school_year' => '2025-2026',
             'title' => 'Invalid SpreadSheet URL',
             'google_doc_url' => 'https://docs.google.com/spreadsheets/d/1SheetNotAllowed123456/edit',
@@ -100,7 +100,7 @@ class TransparencyGoogleDocsSyncTest extends TestCase
 
         // 5. Treasurer can update the existing 2026-2027 record link and public sync updates
         $newUrl = 'https://docs.google.com/document/d/1UpdatedLedgerDocId20262027XYZ/view';
-        $updateRes = $this->actingAs($treasurer)->putJson("/api/executive/transparency/{$recordId}", [
+        $updateRes = $this->actingAs($treasurer)->putJson("/api/officer/transparency/{$recordId}", [
             'school_year' => '2026-2027',
             'title' => 'S.Y. 2026-2027 Updated Audit Ledger',
             'google_doc_url' => $newUrl,
@@ -115,7 +115,7 @@ class TransparencyGoogleDocsSyncTest extends TestCase
             ->assertJsonPath('records.0.open_url', 'https://docs.google.com/document/d/1UpdatedLedgerDocId20262027XYZ/view');
 
         // 6. Delete removes from both DB and public endpoint
-        $deleteRes = $this->actingAs($auditor)->deleteJson("/api/executive/transparency/{$recordId}");
+        $deleteRes = $this->actingAs($auditor)->deleteJson("/api/officer/transparency/{$recordId}");
         $deleteRes->assertOk();
 
         $this->getJson('/api/public/transparency')
@@ -127,7 +127,7 @@ class TransparencyGoogleDocsSyncTest extends TestCase
     {
         $president = $this->makeUserWithRole('President', '2026-0003');
 
-        $this->actingAs($president)->postJson('/api/executive/transparency', [
+        $this->actingAs($president)->postJson('/api/officer/transparency', [
             'school_year' => '2026-2027',
             'title' => 'Unauthorized',
             'google_doc_url' => 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/edit',

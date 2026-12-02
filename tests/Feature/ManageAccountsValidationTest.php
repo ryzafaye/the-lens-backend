@@ -21,7 +21,7 @@ class ManageAccountsValidationTest extends TestCase
 
         $eicRole = Role::firstOrCreate(['role_name' => 'Editor-in-Chief']);
         $presRole = Role::firstOrCreate(['role_name' => 'President']);
-        $this->writerRole = Role::firstOrCreate(['role_name' => 'Writer']);
+        $this->writerRole = Role::firstOrCreate(['role_name' => 'Staffer']);
 
         $this->eic = User::create([
             'role_id' => $eicRole->id,
@@ -40,9 +40,16 @@ class ManageAccountsValidationTest extends TestCase
         ]);
     }
 
-    public function test_eic_can_add_officer_with_valid_student_number(): void
+    public function test_eic_is_forbidden_and_president_can_add_officer_with_valid_student_number(): void
     {
-        $response = $this->actingAs($this->eic)->postJson('/api/eic/manage-accounts', [
+        $this->actingAs($this->eic)->postJson('/api/officer/manage-accounts', [
+            'student_number' => '2024-00010-BN-0',
+            'email' => 'juan.delacruz@pup.edu.ph',
+            'full_name' => 'Juan Dela Cruz',
+            'role_id' => $this->writerRole->id,
+        ])->assertStatus(403);
+
+        $response = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00010-BN-0',
             'email' => 'juan.delacruz@pup.edu.ph',
             'full_name' => 'Juan Dela Cruz',
@@ -69,7 +76,7 @@ class ManageAccountsValidationTest extends TestCase
         ];
 
         foreach ($invalidFormats as $idx => $invalid) {
-            $response = $this->actingAs($this->eic)->postJson('/api/eic/manage-accounts', [
+            $response = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
                 'student_number' => $invalid,
                 'email' => "officer{$idx}@pup.edu.ph",
                 'full_name' => 'Test Officer',
@@ -83,7 +90,7 @@ class ManageAccountsValidationTest extends TestCase
 
     public function test_eic_normalizes_lowercase_bn_to_uppercase(): void
     {
-        $response = $this->actingAs($this->eic)->postJson('/api/eic/manage-accounts', [
+        $response = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00025-bn-0',
             'email' => 'Maria.Santos@PUP.edu.ph',
             'full_name' => 'Maria Santos',
@@ -108,7 +115,7 @@ class ManageAccountsValidationTest extends TestCase
             'password' => bcrypt('password123'),
         ]);
 
-        $response = $this->actingAs($this->eic)->postJson('/api/eic/manage-accounts', [
+        $response = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00030-BN-0',
             'email' => 'another@test.com',
             'full_name' => 'Another Member',
@@ -121,7 +128,7 @@ class ManageAccountsValidationTest extends TestCase
 
     public function test_executive_can_add_officer_with_valid_student_number(): void
     {
-        $response = $this->actingAs($this->president)->postJson('/api/executive/manage-accounts', [
+        $response = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00050-BN-0',
             'email' => 'exec.officer@pup.edu.ph',
             'full_name' => 'Executive Officer',
@@ -137,7 +144,7 @@ class ManageAccountsValidationTest extends TestCase
 
     public function test_executive_cannot_add_officer_with_invalid_student_number(): void
     {
-        $response = $this->actingAs($this->president)->postJson('/api/executive/manage-accounts', [
+        $response = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => 'invalid-student-num',
             'email' => 'invalid.sn@pup.edu.ph',
             'full_name' => 'Executive Officer',
@@ -150,7 +157,7 @@ class ManageAccountsValidationTest extends TestCase
 
     public function test_add_officer_requires_valid_unique_email(): void
     {
-        $responseInvalid = $this->actingAs($this->eic)->postJson('/api/eic/manage-accounts', [
+        $responseInvalid = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00060-BN-0',
             'email' => 'not-an-email',
             'full_name' => 'Bad Email Officer',
@@ -160,7 +167,7 @@ class ManageAccountsValidationTest extends TestCase
         $responseInvalid->assertStatus(422);
         $responseInvalid->assertJsonValidationErrors(['email']);
 
-        $responseDup = $this->actingAs($this->eic)->postJson('/api/eic/manage-accounts', [
+        $responseDup = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00061-BN-0',
             'email' => 'eic@test.com',
             'full_name' => 'Duplicate Email Officer',

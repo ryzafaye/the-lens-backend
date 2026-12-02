@@ -141,25 +141,25 @@ class PerformanceOptimizationTest extends TestCase
         $this->assertTrue(Cache::has('public_categories_all'));
     }
 
-    public function test_section_head_dashboard_includes_article_content_and_avatar(): void
+    public function test_officer_dashboard_returns_lightweight_list_payloads_and_avatars(): void
     {
-        $shRole = Role::firstOrCreate(['role_name' => 'News Section Head']);
-        $sectionHead = User::create([
-            'role_id' => $shRole->id,
+        $headRole = Role::firstOrCreate(['role_name' => 'News Head']);
+        $newsHead = User::create([
+            'role_id' => $headRole->id,
             'student_number' => '2023-00010-BN-0',
-            'full_name' => 'News Section Head',
-            'email' => 'sectionhead@test.com',
+            'full_name' => 'News Head',
+            'email' => 'newshead@test.com',
             'password' => Hash::make('password123'),
         ]);
 
-        $writerRole = Role::firstOrCreate(['role_name' => 'Writer']);
-        $writer = User::create([
-            'role_id' => $writerRole->id,
+        $stafferRole = Role::firstOrCreate(['role_name' => 'Staffer']);
+        $staffer = User::create([
+            'role_id' => $stafferRole->id,
             'student_number' => '2023-00011-BN-0',
-            'full_name' => 'Staff Writer',
-            'email' => 'writer11@test.com',
+            'full_name' => 'Campus Staffer',
+            'email' => 'staffer11@test.com',
             'password' => Hash::make('password123'),
-            'profile_picture_url' => 'https://res.cloudinary.com/test-cloud/image/upload/v12345/the-lens/avatars/writer.jpg',
+            'profile_picture_url' => 'https://res.cloudinary.com/test-cloud/image/upload/v12345/the-lens/avatars/staffer.jpg',
         ]);
 
         $category = Category::create([
@@ -167,8 +167,8 @@ class PerformanceOptimizationTest extends TestCase
             'slug' => 'news',
         ]);
 
-        $pending = Article::create([
-            'user_id' => $writer->id,
+        Article::create([
+            'user_id' => $staffer->id,
             'category_id' => $category->id,
             'title' => 'Pending Review News',
             'excerpt' => 'Pending excerpt',
@@ -176,8 +176,8 @@ class PerformanceOptimizationTest extends TestCase
             'status' => 'Pending Review',
         ]);
 
-        $published = Article::create([
-            'user_id' => $writer->id,
+        Article::create([
+            'user_id' => $staffer->id,
             'category_id' => $category->id,
             'title' => 'Published News Story',
             'excerpt' => 'Published excerpt',
@@ -187,17 +187,17 @@ class PerformanceOptimizationTest extends TestCase
             'published_at' => now(),
         ]);
 
-        $response = $this->actingAs($sectionHead)->getJson('/api/section-head/dashboard');
+        $response = $this->actingAs($newsHead)->getJson('/api/officer/dashboard');
         $response->assertStatus(200);
 
         $data = $response->json();
-        $this->assertNotEmpty($data['pendingArticles']);
-        $this->assertEquals('<p>Detailed manuscript body content</p>', $data['pendingArticles'][0]['content']);
-        $this->assertNotNull($data['pendingArticles'][0]['author_avatar']);
+        $this->assertNotEmpty($data['pendingSubmissions']);
+        $this->assertSame('', $data['pendingSubmissions'][0]['content']);
+        $this->assertNotNull($data['pendingSubmissions'][0]['authorAvatar']);
 
-        $this->assertNotEmpty($data['publishedArticles']);
-        $this->assertEquals('<p>Full published story text body</p>', $data['publishedArticles'][0]['content']);
-        $this->assertNotNull($data['publishedArticles'][0]['author_avatar']);
+        $this->assertNotEmpty($data['recentPublished']);
+        $this->assertSame('', $data['recentPublished'][0]['content']);
+        $this->assertNotNull($data['recentPublished'][0]['authorAvatar']);
     }
 
     public function test_profile_update_does_not_log_to_activity_logs(): void

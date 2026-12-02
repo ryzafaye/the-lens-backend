@@ -61,73 +61,10 @@ class AuthController extends Controller
     public function resolvePortal($user): string
     {
         if (!$user) {
-            return 'writer';
+            return 'staffer';
         }
 
-        if (!$user->relationLoaded('role') || $user->role === null) {
-            $user->load('role');
-        }
-
-        $rawRoleName = $this->getUserRoleName($user);
-        $roleName = strtolower(trim($rawRoleName));
-
-        if (empty($roleName)) {
-            return 'writer';
-        }
-
-        // 1. Writer roles (Staff Writer, News Writer, Feature Writer, Writer, etc.)
-        if (str_contains($roleName, 'writer')) {
-            return 'writer';
-        }
-
-        // 2. Cartoonist roles (Cartoonist, Cartoonist Head, Associate Cartoonist Head, Chief Cartoonist)
-        if (str_contains($roleName, 'cartoonist')) {
-            return 'cartoonist';
-        }
-
-        // 3. Media and Public Communications (M&PC / Media and Public)
-        if (str_contains($roleName, 'm&pc') || str_contains($roleName, 'media and public')) {
-            return 'mpc';
-        }
-
-        // 4. Editor-in-Chief & Associate EIC
-        if (
-            str_contains($roleName, 'editor-in-chief') ||
-            (str_contains($roleName, 'eic') && !str_contains($roleName, 'section')) ||
-            $roleName === 'associate editor-in-chief' ||
-            str_contains($roleName, 'chief')
-        ) {
-            return 'eic';
-        }
-
-        // 5. Media Team / Photojournalist (including Photojournalist Head -> Media Portal)
-        if (
-            str_contains($roleName, 'media team') ||
-            $roleName === 'media & communication' ||
-            str_contains($roleName, 'photojournalist') ||
-            str_contains($roleName, 'media')
-        ) {
-            return 'media';
-        }
-
-        // 6. Section Heads (News Head, Literary Head, Feature Head, Science Head, Documentary & Podcast Head)
-        if (str_contains($roleName, 'head') || str_contains($roleName, 'section head')) {
-            return 'section-head';
-        }
-
-        // 7. Executive Officers
-        $executiveRoles = [
-            'president', 'executive vice president', 'vice president',
-            'secretary', 'associate secretary', 'treasurer', 'auditor',
-            'public relations officer', 'public relations', 'pro', 'executive'
-        ];
-        foreach ($executiveRoles as $execRole) {
-            if (str_contains($roleName, $execRole)) {
-                return 'executive';
-            }
-        }
-
-        return 'writer';
+        return \App\Services\RolePermissionService::isOfficer($user) ? 'officer' : 'staffer';
     }
 
     public function formatUserData($user): ?array
@@ -141,7 +78,8 @@ class AuthController extends Controller
         }
 
         $portal = $this->resolvePortal($user);
-        $roleName = $this->getUserRoleName($user);
+        $roleName = \App\Services\RolePermissionService::resolveRoleName($user);
+        $permissions = \App\Services\RolePermissionService::permissionsForUser($user);
 
         $avatar = $user->profile_picture_url ?: $user->avatar_url;
 
@@ -152,8 +90,9 @@ class AuthController extends Controller
             'name' => $user->full_name,
             'full_name' => $user->full_name,
             'email' => $user->email,
-            'role' => $roleName ?: ($portal === 'writer' ? 'Writer' : ucfirst($portal)),
+            'role' => $roleName ?: 'Staffer',
             'portal' => $portal,
+            'permissions' => $permissions,
             'avatar_url' => $avatar,
             'avatarUrl' => $avatar,
             'avatar' => $avatar,
@@ -212,17 +151,8 @@ class AuthController extends Controller
                 ]);
             }
 
-            // Traditional Blade redirects
-            return match ($portal) {
-                'cartoonist' => redirect()->route('cartoonist.dashboard'),
-                'media' => redirect()->route('media.dashboard'),
-                'eic' => redirect()->route('eic.dashboard'),
-                'mpc' => redirect()->route('mpc.dashboard'),
-                'section-head' => redirect()->route('section-head.dashboard'),
-                'writer' => redirect()->route('writer.dashboard'),
-                'executive' => redirect()->route('executive.dashboard'),
-                default => redirect()->route('writer.dashboard'),
-            };
+            // Fallback redirects for non-API POST
+            return redirect($portal === 'officer' ? '/officer/dashboard' : '/staffer/dashboard');
         }
 
         if ($request->expectsJson() || $request->is('api/*')) {
@@ -301,17 +231,11 @@ class AuthController extends Controller
         $portal = $request->query('portal') ?: $defaultPortal;
 
         try {
-            $view = match ($portal) {
-                'executive' => app(\App\Http\Controllers\ExecutiveController::class)->dashboard(),
-                'writer' => app(\App\Http\Controllers\WriterController::class)->dashboard(),
-                'section-head' => app(\App\Http\Controllers\SectionHeadController::class)->dashboard(),
-                'eic' => app(\App\Http\Controllers\EicController::class)->dashboard(),
-                'mpc' => app(\App\Http\Controllers\MpcController::class)->dashboard(),
-                'cartoonist' => app(\App\Http\Controllers\CartoonistController::class)->dashboard(),
-                'media' => app(\App\Http\Controllers\MediaController::class)->dashboard(),
-                default => app(\App\Http\Controllers\WriterController::class)->dashboard(),
+            $response = match ($portal) {
+                'officer' => app(\App\Http\Controllers\OfficerController::class)->dashboard(),
+                default => app(\App\Http\Controllers\StafferController::class)->dashboard(),
             };
-            $data = $view instanceof \Illuminate\View\View ? $view->getData() : [];
+            $data = $response instanceof \Illuminate\Http\JsonResponse ? (array) $response->getData(true) : [];
         } catch (\Throwable $e) {
             $data = [];
         }

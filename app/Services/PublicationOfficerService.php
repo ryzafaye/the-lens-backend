@@ -122,8 +122,7 @@ class PublicationOfficerService
             $buckets = [
                 'executives' => ['key' => 'executives', 'label' => 'Executives', 'members' => []],
                 'section_heads' => ['key' => 'section_heads', 'label' => 'Section Heads', 'members' => []],
-                'writer' => ['key' => 'writer', 'label' => 'Writer', 'members' => []],
-                'cartoonist_media' => ['key' => 'cartoonist_media', 'label' => 'Cartoonist / Media', 'members' => []],
+                'writer' => ['key' => 'writer', 'label' => 'Staffers', 'members' => []],
             ];
 
             foreach ($users as $user) {
@@ -188,11 +187,11 @@ class PublicationOfficerService
             return 'section_heads';
         }
 
-        if (strcasecmp($roleName, 'Writer') === 0) {
+        if (strcasecmp($roleName, 'Staffer') === 0 || strcasecmp($roleName, 'Writer') === 0) {
             return 'writer';
         }
 
-        return 'cartoonist_media';
+        return 'writer';
     }
 
     protected function resolveRoleSortOrder(string $groupKey, string $roleName): int

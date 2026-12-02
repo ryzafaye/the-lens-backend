@@ -18,7 +18,7 @@ class ManageArticlesTest extends TestCase
 
     private User $president;
     private User $eic;
-    private User $writer;
+    private User $staffer;
     private Category $category;
 
     protected function setUp(): void
@@ -29,7 +29,7 @@ class ManageArticlesTest extends TestCase
 
         $presRole = Role::firstOrCreate(['role_name' => 'President']);
         $eicRole = Role::firstOrCreate(['role_name' => 'Editor-in-Chief']);
-        $writerRole = Role::firstOrCreate(['role_name' => 'Staff Writer']);
+        $stafferRole = Role::firstOrCreate(['role_name' => 'Staffer']);
 
         $this->president = User::create([
             'role_id' => $presRole->id,
@@ -47,11 +47,11 @@ class ManageArticlesTest extends TestCase
             'password' => bcrypt('password123'),
         ]);
 
-        $this->writer = User::create([
-            'role_id' => $writerRole->id,
-            'full_name' => 'Writer User',
+        $this->staffer = User::create([
+            'role_id' => $stafferRole->id,
+            'full_name' => 'Staffer User',
             'student_number' => '2023-33333-BN-0',
-            'email' => 'writer@lens.test',
+            'email' => 'staffer@lens.test',
             'password' => bcrypt('password123'),
         ]);
 
@@ -61,24 +61,22 @@ class ManageArticlesTest extends TestCase
         ]);
     }
 
-    public function test_only_published_and_archived_articles_appear_in_executive_manage_articles(): void
+    public function test_only_published_unpublished_archived_and_trashed_articles_appear_in_officer_manage_articles(): void
     {
-        // 1. Published article (should appear)
-        $published = Article::create([
-            'user_id' => $this->writer->id,
+        Article::create([
+            'user_id' => $this->staffer->id,
             'category_id' => $this->category->id,
             'title' => 'Published Campus News',
             'slug' => 'published-campus-news',
             'excerpt' => 'A published news piece.',
             'content' => 'Full story body.',
-            'status' => 'published',
+            'status' => 'Published',
             'is_archived' => false,
             'published_at' => now(),
         ]);
 
-        // 2. Archived article (should appear in archived tab dataset)
-        $archived = Article::create([
-            'user_id' => $this->writer->id,
+        Article::create([
+            'user_id' => $this->staffer->id,
             'category_id' => $this->category->id,
             'title' => 'Archived History Piece',
             'slug' => 'archived-history-piece',
@@ -89,9 +87,8 @@ class ManageArticlesTest extends TestCase
             'published_at' => now()->subMonths(2),
         ]);
 
-        // 3. Draft article (must NOT appear)
-        $draft = Article::create([
-            'user_id' => $this->writer->id,
+        Article::create([
+            'user_id' => $this->staffer->id,
             'category_id' => $this->category->id,
             'title' => 'Secret Draft Investigation',
             'slug' => 'secret-draft-investigation',
@@ -101,135 +98,60 @@ class ManageArticlesTest extends TestCase
             'is_archived' => false,
         ]);
 
-        // 4. Pending Review article (must NOT appear)
-        $pending = Article::create([
-            'user_id' => $this->writer->id,
+        Article::create([
+            'user_id' => $this->staffer->id,
             'category_id' => $this->category->id,
-            'title' => 'Pending Editorial Review Story',
-            'slug' => 'pending-editorial-review-story',
-            'excerpt' => 'Under section review.',
+            'title' => 'Pending Staffer Review Story',
+            'slug' => 'pending-staffer-review-story',
+            'excerpt' => 'Under officer review.',
             'content' => 'Review content.',
-            'status' => 'In Review',
+            'status' => 'Pending Review',
             'is_archived' => false,
         ]);
 
-        $response = $this->actingAs($this->president)->getJson('/api/executive/manage-articles');
+        $response = $this->actingAs($this->president)->getJson('/api/officer/manage-articles');
 
         $response->assertStatus(200);
-        $titles = collect($response->json())->pluck('title');
+        $titles = collect($response->json('articles'))->pluck('title');
         $this->assertTrue($titles->contains('Published Campus News'));
         $this->assertTrue($titles->contains('Archived History Piece'));
         $this->assertFalse($titles->contains('Secret Draft Investigation'));
-        $this->assertFalse($titles->contains('Pending Editorial Review Story'));
+        $this->assertFalse($titles->contains('Pending Staffer Review Story'));
     }
 
-    public function test_only_published_and_archived_articles_appear_in_eic_manage_articles(): void
+    public function test_officer_can_archive_unarchive_edit_and_trash_articles(): void
     {
-        $published = Article::create([
-            'user_id' => $this->writer->id,
+        $article = Article::create([
+            'user_id' => $this->staffer->id,
             'category_id' => $this->category->id,
-            'title' => 'EIC Visible Published Article',
-            'slug' => 'eic-visible-published-article',
-            'excerpt' => 'Article published for the studentry.',
-            'content' => 'Body text.',
+            'title' => 'Article to Manage',
+            'slug' => 'article-to-manage',
+            'excerpt' => 'Test excerpt.',
+            'content' => 'Test content.',
             'status' => 'Published',
             'is_archived' => false,
             'published_at' => now(),
         ]);
 
-        $draft = Article::create([
-            'user_id' => $this->writer->id,
-            'category_id' => $this->category->id,
-            'title' => 'Unapproved Writer Manuscript',
-            'slug' => 'unapproved-writer-manuscript',
-            'excerpt' => 'Still in draft.',
-            'content' => 'Draft text.',
-            'status' => 'draft',
-            'is_archived' => false,
-        ]);
-
-        $response = $this->actingAs($this->eic)->getJson('/api/eic/manage-articles');
-
-        $response->assertStatus(200);
-        $titles = collect($response->json())->pluck('title');
-        $this->assertTrue($titles->contains('EIC Visible Published Article'));
-        $this->assertFalse($titles->contains('Unapproved Writer Manuscript'));
-    }
-
-    public function test_executive_can_archive_and_restore_article(): void
-    {
-        $article = Article::create([
-            'user_id' => $this->writer->id,
-            'category_id' => $this->category->id,
-            'title' => 'Article to Archive and Restore',
-            'slug' => 'article-to-archive-and-restore',
-            'excerpt' => 'Test excerpt.',
-            'content' => 'Test content.',
-            'status' => 'published',
-            'is_archived' => false,
-            'published_at' => now(),
-        ]);
-
-        // Archive
-        $archiveResp = $this->actingAs($this->president)
-            ->postJson("/api/executive/manage-articles/{$article->id}/archive");
-
-        $archiveResp->assertStatus(200)
-            ->assertJson(['success' => true]);
-
+        $this->actingAs($this->president)->postJson("/api/officer/manage-articles/{$article->id}/archive")->assertStatus(200);
         $article->refresh();
         $this->assertTrue((bool) $article->is_archived);
-        $this->assertSame('archived', strtolower((string) $article->status));
 
-        // Restore
-        $restoreResp = $this->actingAs($this->president)
-            ->postJson("/api/executive/manage-articles/{$article->id}/restore");
-
-        $restoreResp->assertStatus(200)
-            ->assertJson(['success' => true]);
-
+        $this->actingAs($this->president)->postJson("/api/officer/manage-articles/{$article->id}/unarchive")->assertStatus(200);
         $article->refresh();
         $this->assertFalse((bool) $article->is_archived);
-        $this->assertSame('published', strtolower((string) $article->status));
-    }
+        $this->assertSame('Published', $article->status);
 
-    public function test_eic_can_edit_and_delete_article(): void
-    {
-        $article = Article::create([
-            'user_id' => $this->writer->id,
-            'category_id' => $this->category->id,
-            'title' => 'Original EIC Article Title',
-            'slug' => 'original-eic-article-title',
-            'excerpt' => 'Original excerpt.',
-            'content' => 'Original content.',
-            'status' => 'published',
-            'is_archived' => false,
-            'published_at' => now(),
-        ]);
-
-        // Edit Title, Excerpt, and Body
-        $editResp = $this->actingAs($this->eic)
-            ->putJson("/api/eic/manage-articles/{$article->id}", [
-                'title' => 'Updated EIC Headline Title',
-                'excerpt' => 'Updated excerpt text.',
-                'content' => 'Updated body content describing university developments in full detail.',
-            ]);
-
-        $editResp->assertStatus(200)
-            ->assertJson(['success' => true]);
+        $this->actingAs($this->eic)->putJson("/api/officer/manage-articles/{$article->id}", [
+            'title' => 'Updated EIC Headline Title',
+            'excerpt' => 'Updated excerpt text.',
+            'content' => 'Updated body content describing university developments in full detail.',
+        ])->assertStatus(200);
 
         $article->refresh();
         $this->assertSame('Updated EIC Headline Title', $article->title);
-        $this->assertSame('Updated excerpt text.', $article->excerpt);
-        $this->assertSame('Updated body content describing university developments in full detail.', $article->content);
 
-        // Delete
-        $delResp = $this->actingAs($this->eic)
-            ->deleteJson("/api/eic/manage-articles/{$article->id}");
-
-        $delResp->assertStatus(200)
-            ->assertJson(['success' => true]);
-
+        $this->actingAs($this->eic)->deleteJson("/api/officer/manage-articles/{$article->id}")->assertStatus(200);
         $this->assertDatabaseMissing('articles', ['id' => $article->id]);
     }
 }

@@ -29,8 +29,7 @@ class ArticleImage extends Model
         'article_id',
         'title',
         'uploader_id',
-        'head_approved_by',
-        'eic_approved_by',
+        'approved_by',
         'image_type',
         'status',
         'file_url',
@@ -75,19 +74,11 @@ class ArticleImage extends Model
     }
 
     /**
-     * Relationship: The Section Head who approved or endorsed the image.
+     * Relationship: The officer who approved the image.
      */
-    public function headApprover(): BelongsTo
+    public function approver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'head_approved_by');
-    }
-
-    /**
-     * Relationship: The Editor-in-Chief who approved the image.
-     */
-    public function eicApprover(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'eic_approved_by');
+        return $this->belongsTo(User::class, 'approved_by');
     }
 
     /**

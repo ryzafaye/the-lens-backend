@@ -5,19 +5,22 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class ActivityLog extends Model
 {
     use HasFactory;
+
+    public const UPDATED_AT = null;
 
     protected $table = 'activity_logs';
 
     protected $fillable = [
         'user_id',
         'action',
-        'entity_type',
-        'entity_id',
+        'subject_type',
+        'subject_id',
+        'subject_name',
+        'remarks',
     ];
 
     /**
@@ -47,24 +50,16 @@ class ActivityLog extends Model
     }
 
     /**
-     * Polymorphic Relationship: The affected model/entity.
+     * Record an activity log strictly using normalized subject columns.
      */
-    public function entity(): MorphTo
-    {
-        return $this->morphTo(__FUNCTION__, 'entity_type', 'entity_id');
-    }
-
-    /**
-     * Static helper method to easily record an activity log from any controller.
-     * Usage: ActivityLog::logAction(Auth::id(), 'approved', $article);
-     *
-     * @param int|string $userId
-     * @param string $action e.g. 'submitted', 'approved', 'published', 'returned for revision', 'updated'
-     * @param \Illuminate\Database\Eloquent\Model|null $entity
-     * @return static
-     */
-    public static function logAction($userId, string $action, ?Model $entity = null): self
-    {
+    public static function logAction(
+        $userId,
+        string $action,
+        ?Model $entity = null,
+        ?string $remarks = null,
+        ?string $subjectType = null,
+        ?string $subjectName = null
+    ): self {
         $actionLower = strtolower(trim($action));
         if (
             str_contains($actionLower, 'login') ||
@@ -72,25 +67,42 @@ class ActivityLog extends Model
             str_contains($actionLower, 'logout') ||
             str_contains($actionLower, 'logged out') ||
             str_contains($actionLower, 'profile') ||
-            str_contains($actionLower, 'password')
+            str_contains($actionLower, 'password') ||
+            str_contains($actionLower, 'draft')
         ) {
-            // Do not record login, logout, or profile settings events in activity logs
             return new static();
         }
 
-        $entityType = $entity ? get_class($entity) : null;
-        if ($entityType === 'App\\Models\\Cartoon') {
-            $entityType = null;
-            $entityId = null;
-        } else {
-            $entityId = $entity ? $entity->getKey() : null;
+        $resolvedType = $subjectType;
+        $resolvedId = null;
+        $resolvedName = $subjectName;
+
+        if ($entity) {
+            $resolvedId = $entity->getKey();
+            if (!$resolvedType) {
+                $resolvedType = match (true) {
+                    $entity instanceof Article => 'Article',
+                    $entity instanceof User => 'User',
+                    $entity instanceof FinancialRecord => 'Transparency Document',
+                    default => class_basename($entity),
+                };
+            }
+            if (!$resolvedName) {
+                $resolvedName = $entity->title
+                    ?? $entity->full_name
+                    ?? $entity->name
+                    ?? $entity->school_year
+                    ?? ('#' . $resolvedId);
+            }
         }
 
         return static::create([
             'user_id' => $userId,
             'action' => $action,
-            'entity_type' => $entityType,
-            'entity_id' => $entityId,
+            'subject_type' => $resolvedType ?: 'Article',
+            'subject_id' => $resolvedId,
+            'subject_name' => $resolvedName ? mb_substr((string) $resolvedName, 0, 255) : null,
+            'remarks' => $remarks !== null && trim($remarks) !== '' ? trim($remarks) : null,
         ]);
     }
 
@@ -100,62 +112,13 @@ class ActivityLog extends Model
     public function formatForTimeline(): array
     {
         $user = $this->user;
-        $entity = $this->entity;
 
-        $subjectName = 'Record';
-        $subjectType = 'Article';
-
-        if ($entity instanceof Article) {
-            $subjectName = $entity->title ?? 'Untitled Article';
-            static $categoryMap = null;
-            if ($categoryMap === null) {
-                $categoryMap = \Illuminate\Support\Facades\Cache::remember('all_categories_map_id_name', 3600, function () {
-                    try {
-                        return \App\Models\Category::pluck('name', 'id')->all();
-                    } catch (\Throwable $e) {
-                        return [];
-                    }
-                });
-            }
-            $catId = $entity->category_id ?? null;
-            $catName = ($catId && isset($categoryMap[$catId])) ? $categoryMap[$catId] : ($entity->relationLoaded('category') ? ($entity->category->name ?? '') : '');
-            $categoryName = strtolower($catName);
-            if (str_contains($categoryName, 'cartoon')) {
-                $subjectType = 'Editorial Cartoon';
-            } elseif (str_contains($categoryName, 'media') || str_contains($categoryName, 'graphic') || str_contains($categoryName, 'pubmat')) {
-                $subjectType = 'Graphic Material';
-            } else {
-                $subjectType = 'Article';
-            }
-        } elseif ($entity instanceof User) {
-            $subjectName = $entity->full_name ?? 'User Account';
-            $subjectType = 'Officer Account';
-        } elseif ($entity) {
-            $subjectName = $entity->title ?? $entity->name ?? $entity->subject ?? ('#' . $this->entity_id);
-            $subjectType = class_basename($entity);
-        } else {
-            if (stripos($this->action, 'illustration') !== false || stripos($this->action, 'cartoon') !== false) {
-                $subjectType = 'Editorial Cartoon';
-                $subjectName = 'Editorial Artwork';
-            } elseif (stripos($this->action, 'media') !== false || stripos($this->action, 'pubmat') !== false) {
-                $subjectType = 'Media Asset';
-                $subjectName = 'Publication Material';
-            } elseif (stripos($this->action, 'login') !== false || stripos($this->action, 'logged in') !== false) {
-                $subjectType = 'Portal Session';
-                $subjectName = 'The Lens Workspace';
-            } elseif (stripos($this->action, 'profile') !== false || stripos($this->action, 'password') !== false) {
-                $subjectType = 'Account Security';
-                $subjectName = 'User Profile';
-            } else {
-                $subjectType = 'Editorial Item';
-                $subjectName = 'Desk Record';
-            }
+        $subjectType = (string) ($this->subject_type ?: 'Article');
+        if (str_contains($subjectType, '\\')) {
+            $subjectType = class_basename($subjectType);
         }
-
-        $displayAction = $this->action;
-        if ($displayAction === 'submitted illustration' || $displayAction === 'submitted media') {
-            $displayAction = 'submitted';
-        }
+        $subjectName = (string) ($this->subject_name ?: ($this->subject_id ? "#{$this->subject_id}" : 'Record'));
+        $displayAction = (string) $this->action;
 
         $rawCreated = $this->created_at ?? now();
         if ($rawCreated instanceof \Carbon\CarbonInterface) {
@@ -171,12 +134,28 @@ class ActivityLog extends Model
 
         $statementParts = static::formatStatementParts($displayAction, $subjectType, $subjectName);
 
+        $roleName = $user?->role?->role_name ?? 'Member';
+        $actorName = $user?->full_name ?? 'System';
+        $avatar = $user?->avatar_url ?? ($user?->avatar ? asset($user->avatar) : asset('images/member-placeholder.svg'));
+
         return [
             'id' => (string) $this->id,
-            'causer' => $user?->full_name ?? 'System',
-            'causerRole' => $user?->role?->role_name ?? 'Member',
-            'causerAvatar' => $user?->avatar_url ?? ($user?->avatar ? asset($user->avatar) : asset('images/member-placeholder.svg')),
+            'user_id' => $this->user_id,
+            'user' => [
+                'id' => $user?->id,
+                'full_name' => $actorName,
+                'role' => [
+                    'role_name' => $roleName,
+                ],
+            ],
+            'causer' => $actorName,
+            'causerRole' => $roleName,
+            'causerAvatar' => $avatar,
             'action' => $displayAction,
+            'subject_type' => $subjectType,
+            'subject_id' => $this->subject_id,
+            'subject_name' => $subjectName,
+            'remarks' => $this->remarks,
             'subjectType' => $subjectType,
             'subjectName' => $subjectName,
             'statementBefore' => $statementParts['before_subject'],
@@ -184,11 +163,11 @@ class ActivityLog extends Model
             'statementSentence' => $statementParts['statement_sentence'],
             'timestampText' => $createdAt->diffForHumans($nowPh),
             'formattedDate' => $createdAt->format('M d, Y • g:i A'),
+            'created_at' => $createdAt->toIso8601String(),
             'isoDate' => $createdAt->toIso8601String(),
             'dateKey' => $createdAt->format('Y-m-d'),
             'dayGroup' => $dayGroup,
-            'user' => $user?->full_name ?? 'System',
-            'avatar' => $user?->avatar_url ?? ($user?->avatar ? asset($user->avatar) : asset('images/member-placeholder.svg')),
+            'avatar' => $avatar,
             'target' => $subjectName,
             'time' => $createdAt->diffForHumans($nowPh),
         ];
@@ -229,7 +208,35 @@ class ActivityLog extends Model
         $beforeSubject = '';
         $afterSubject = '';
 
-        if ($actionLower === 'edited manuscript' || $actionLower === 'edited article') {
+        if ($actionLower === 'published article') {
+            $beforeSubject = 'published the article';
+        } elseif ($actionLower === 'approved & published article') {
+            $beforeSubject = 'approved and published the article';
+        } elseif ($actionLower === 'edited published article') {
+            $beforeSubject = 'edited the published article';
+        } elseif ($actionLower === 'unpublished article') {
+            $beforeSubject = 'unpublished the article';
+        } elseif ($actionLower === 'archived article') {
+            $beforeSubject = 'archived the article';
+        } elseif ($actionLower === 'unarchived article') {
+            $beforeSubject = 'unarchived the article';
+        } elseif ($actionLower === 'permanently deleted article') {
+            $beforeSubject = 'permanently deleted the article';
+        } elseif ($actionLower === 'created account') {
+            $beforeSubject = 'created an account for';
+        } elseif ($actionLower === 'updated account role') {
+            $beforeSubject = 'updated the account role for';
+        } elseif ($actionLower === 'activated account') {
+            $beforeSubject = 'activated the account for';
+        } elseif ($actionLower === 'deactivated account') {
+            $beforeSubject = 'deactivated the account for';
+        } elseif ($actionLower === 'uploaded transparency document') {
+            $beforeSubject = 'uploaded the transparency document';
+        } elseif ($actionLower === 'updated transparency document') {
+            $beforeSubject = 'updated the transparency document';
+        } elseif ($actionLower === 'deleted transparency document') {
+            $beforeSubject = 'deleted the transparency document';
+        } elseif ($actionLower === 'edited manuscript' || $actionLower === 'edited article') {
             $beforeSubject = "edited the manuscript for {$typePhrase}";
         } elseif ($actionLower === 'returned for revision' || $actionLower === 'returned article for revision') {
             $beforeSubject = "returned {$typePhrase}";
