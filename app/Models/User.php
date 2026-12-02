@@ -111,7 +111,6 @@ class User extends Authenticatable
     public function coAuthoredArticles(): BelongsToMany
     {
         return $this->belongsToMany(Article::class, 'article_authors')
-            ->withPivot('position')
             ->withTimestamps();
     }
 

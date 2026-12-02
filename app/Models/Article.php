@@ -365,13 +365,13 @@ class Article extends Model
     public function authors(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'article_authors')
-            ->withPivot('position')
-            ->orderBy('article_authors.position')
+            ->orderBy('article_authors.id')
             ->withTimestamps();
     }
 
     /**
      * Synchronize ordered author IDs on article_authors and keep primary user_id aligned.
+     * Relies on article_authors.id insertion order when updating author order.
      *
      * @param array<int|string> $authorIds
      */
@@ -397,12 +397,20 @@ class Article extends Model
             $this->save();
         }
 
-        $syncPayload = [];
-        foreach ($cleanIds as $idx => $id) {
-            $syncPayload[$id] = ['position' => $idx];
-        }
+        $targetIds = $cleanIds->all();
+        $currentIds = $this->authors()
+            ->pluck('users.id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
 
-        $this->authors()->sync($syncPayload);
+        if ($currentIds !== $targetIds) {
+            $this->authors()->detach();
+            foreach ($targetIds as $id) {
+                $this->authors()->attach($id);
+            }
+            $this->unsetRelation('authors');
+        }
     }
 
     /**

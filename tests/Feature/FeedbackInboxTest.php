@@ -132,6 +132,44 @@ class FeedbackInboxTest extends TestCase
         ]);
     }
 
+    public function test_feedback_inbox_reports_accurate_unread_count(): void
+    {
+        $eicRole = Role::firstOrCreate(['role_name' => 'Editor-in-Chief']);
+        $eic = User::create([
+            'role_id' => $eicRole->id,
+            'full_name' => 'Chief Editor',
+            'student_number' => '2023-10002-BN-0',
+            'password' => bcrypt('password123'),
+        ]);
+
+        $feedback = Feedback::create([
+            'name' => 'Concerned Student',
+            'email' => 'student@example.com',
+            'subject' => 'Coverage Idea',
+            'message' => 'Please cover the upcoming general assembly.',
+            'is_read' => false,
+        ]);
+
+        Feedback::create([
+            'name' => 'Reader Two',
+            'email' => 'reader2@example.com',
+            'subject' => 'Issue Feedback',
+            'message' => 'Great layout on the latest release.',
+            'is_read' => true,
+        ]);
+
+        $this->actingAs($eic)->getJson('/api/officer/feedback-inbox')
+            ->assertStatus(200)
+            ->assertJsonPath('unreadCount', 1);
+
+        $this->actingAs($eic)->patchJson("/api/officer/feedback-inbox/{$feedback->id}/read")
+            ->assertStatus(200);
+
+        $this->actingAs($eic)->getJson('/api/officer/feedback-inbox')
+            ->assertStatus(200)
+            ->assertJsonPath('unreadCount', 0);
+    }
+
     public function test_non_pres_vp_executive_cannot_access_feedback_inbox(): void
     {
         $treasurerRole = Role::firstOrCreate(['role_name' => 'Treasurer']);

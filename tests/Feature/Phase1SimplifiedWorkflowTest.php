@@ -367,5 +367,11 @@ class Phase1SimplifiedWorkflowTest extends TestCase
             $published->id,
             collect($this->getJson('/api/public/author/' . $authorTwo->id)->json('props.articles'))->pluck('id')->all()
         );
+
+        // Reordering authors preserves the updated array order via article_authors.id insertion order
+        $published->syncAuthors([$authorTwo->id, $authorOne->id]);
+        $reordered = Article::with('authors')->findOrFail($published->id);
+        $this->assertSame([$authorTwo->id, $authorOne->id], $reordered->authors->pluck('id')->all());
+        $this->assertSame($authorTwo->id, (int) $reordered->user_id);
     }
 }

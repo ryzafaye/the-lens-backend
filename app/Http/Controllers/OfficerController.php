@@ -1037,9 +1037,12 @@ class OfficerController extends Controller
     public function feedbackInbox(FeedbackService $feedbackService): JsonResponse
     {
         $this->authorizeFeedbackViewer();
+        $messages = $feedbackService->getInboxMessages();
+        $unreadCount = collect($messages)->where('isRead', false)->count();
 
         return response()->json([
-            'feedbacks' => $feedbackService->getInboxMessages(),
+            'feedbacks' => $messages,
+            'unreadCount' => $unreadCount,
         ]);
     }
 
