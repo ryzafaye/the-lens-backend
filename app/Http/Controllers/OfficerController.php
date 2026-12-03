@@ -90,7 +90,8 @@ class OfficerController extends Controller
                         COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
                         COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
                         COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
-                        (SELECT COUNT(*) FROM financial_records) AS transparency_docs
+                        (SELECT COUNT(*) FROM financial_records) AS transparency_docs,
+                        (SELECT COUNT(*) FROM users WHERE account_status IS NULL OR LOWER(TRIM(account_status)) != 'deactivated') AS active_members
                     FROM articles
                 ", [
                     $curMonthStartUtc,
@@ -116,7 +117,8 @@ class OfficerController extends Controller
                         COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
                         COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
                         COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
-                        (SELECT COUNT(*) FROM financial_records) AS transparency_docs
+                        (SELECT COUNT(*) FROM financial_records) AS transparency_docs,
+                        (SELECT COUNT(*) FROM users WHERE account_status IS NULL OR LOWER(TRIM(account_status)) != 'deactivated') AS active_members
                     FROM articles
                 ", [
                     $curMonthStartUtc,
@@ -152,20 +154,21 @@ class OfficerController extends Controller
                 : "strftime('%Y-%m', COALESCE(published_at, created_at))";
 
             $groupedRows = DB::select("
-                SELECT 'cat' AS kind, c.name AS label, COALESCE(c.slug, '') AS key_slug, COUNT(a.id) AS article_count, COALESCE(SUM(a.views), 0) AS total_views
+                SELECT 'cat' AS kind, c.id AS extra_id, c.name AS label, COALESCE(c.slug, '') AS key_slug, COUNT(a.id) AS article_count, COALESCE(SUM(a.views), 0) AS total_views
                 FROM categories c
-                LEFT JOIN articles a ON a.category_id = c.id AND LOWER(a.status) IN ('published', 'archived') AND a.deleted_at IS NULL
+                LEFT JOIN articles a ON a.category_id = c.id AND LOWER(a.status) IN ('published', 'archived') AND a.deleted_at IS NULL AND COALESCE(a.published_at, a.created_at) >= ?
                 GROUP BY c.id, c.name, c.slug
                 UNION ALL
-                SELECT 'month' AS kind, {$monthExpr} AS label, {$monthExpr} AS key_slug, COUNT(id) AS article_count, COALESCE(SUM(views), 0) AS total_views
+                SELECT 'month' AS kind, 0 AS extra_id, {$monthExpr} AS label, {$monthExpr} AS key_slug, COUNT(id) AS article_count, COALESCE(SUM(views), 0) AS total_views
                 FROM articles
                 WHERE deleted_at IS NULL AND LOWER(status) IN ('published', 'archived') AND COALESCE(published_at, created_at) >= ?
                 GROUP BY {$monthExpr}
-            ", [$sixMonthsStartUtc]);
+            ", [$sixMonthsStartUtc, $sixMonthsStartUtc]);
 
             $categoryBreakdown = collect($groupedRows)
                 ->where('kind', 'cat')
                 ->map(fn ($r) => [
+                    'id' => (int) ($r->extra_id ?? 0),
                     'name' => (string) $r->label,
                     'slug' => (string) $r->key_slug,
                     'articles' => (int) ($r->article_count ?? 0),
@@ -322,6 +325,7 @@ class OfficerController extends Controller
                     'causerAvatar' => $avatar,
                     'created_at' => $createdAt->toIso8601String(),
                     'isoDate' => $createdAt->toIso8601String(),
+                    'formattedDate' => $createdAt->format('M d, Y • g:i A'),
                     'formattedDateTime' => $createdAt->format('M d, Y · g:i A') . ' PHT',
                     'timeAgo' => $createdAt->diffForHumans(),
                     'dayGroup' => $dayGroup,
@@ -348,6 +352,7 @@ class OfficerController extends Controller
                     'archived' => (int) ($agg->archived ?? 0),
                     'published_this_month' => (int) ($agg->published_this_month ?? 0),
                     'transparency_docs' => (int) ($agg->transparency_docs ?? 0),
+                    'active_members' => (int) ($agg->active_members ?? 0),
                 ],
                 'engagement' => [
                     'views' => $viewsTotal,
@@ -380,6 +385,7 @@ class OfficerController extends Controller
                     'totalShares' => $sharesTotal,
                     'totalFavorites' => $favoritesTotal,
                     'transparencyDocuments' => (int) ($agg->transparency_docs ?? 0),
+                    'activeMembers' => (int) ($agg->active_members ?? 0),
                     'engagementRate' => $engagementRate,
                 ],
             ];
@@ -931,19 +937,37 @@ class OfficerController extends Controller
 
     public function returnSubmissionToDraft(Request $request, int|string $id): JsonResponse
     {
+        $validated = $request->validate([
+            'remarks' => ['required', 'string', 'min:1'],
+        ], [
+            'remarks.required' => 'Editorial remarks are required when returning a submission for revision.',
+            'remarks.string' => 'Editorial remarks must be valid text.',
+            'remarks.min' => 'Editorial remarks are required when returning a submission for revision.',
+        ]);
+
+        $remarks = trim($validated['remarks']);
+        if ($remarks === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Editorial remarks are required when returning a submission for revision.',
+                'errors' => [
+                    'remarks' => ['Editorial remarks are required when returning a submission for revision.'],
+                ],
+            ], 422);
+        }
+
         $article = Article::whereRaw('LOWER(status) = ?', ['pending review'])->findOrFail($id);
-        $remarks = trim((string) $request->input('remarks', ''));
 
         $article->status = 'Draft';
         $article->is_archived = false;
-        $article->remarks = $remarks !== '' ? $remarks : null;
+        $article->remarks = $remarks;
         $article->save();
         ActivityLog::logAction($request->user()?->id ?? Auth::id(), 'Returned for Revision', $article);
         Article::clearArticleCaches($article);
 
         return response()->json([
             'success' => true,
-            'message' => 'Submission returned to Draft.',
+            'message' => 'Submission returned for revision.',
         ]);
     }
 

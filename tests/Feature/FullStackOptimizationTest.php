@@ -123,7 +123,7 @@ class FullStackOptimizationTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonStructure([
-                'overview' => ['published', 'pending_submissions', 'drafts', 'unpublished', 'archived', 'published_this_month', 'transparency_docs'],
+                'overview' => ['published', 'pending_submissions', 'drafts', 'unpublished', 'archived', 'published_this_month', 'transparency_docs', 'active_members'],
                 'engagement' => ['views', 'likes', 'shares', 'favorites', 'engagement_rate'],
                 'category_breakdown',
                 'monthly_trend',

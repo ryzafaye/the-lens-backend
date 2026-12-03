@@ -374,4 +374,46 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $this->assertSame([$authorTwo->id, $authorOne->id], $reordered->authors->pluck('id')->all());
         $this->assertSame($authorTwo->id, (int) $reordered->user_id);
     }
+
+    public function test_officer_cannot_return_submission_for_revision_without_remarks(): void
+    {
+        $officer = User::whereHas('role', fn ($q) => $q->where('role_name', 'Editor-in-Chief'))->firstOrFail();
+        $staffer = User::whereHas('role', fn ($q) => $q->where('role_name', 'Staffer'))->firstOrFail();
+
+        $submission = Article::create([
+            'user_id' => $staffer->id,
+            'category_id' => $this->newsCategory->id,
+            'title' => 'Needs Revision Verification Story',
+            'slug' => 'needs-revision-verification-story',
+            'excerpt' => 'Short summary.',
+            'content' => '<p>Pending review story body.</p>',
+            'status' => 'Pending Review',
+            'is_archived' => false,
+        ]);
+
+        // Missing or whitespace-only remarks must be rejected with 422
+        $this->actingAs($officer)
+            ->postJson("/api/officer/staffer-submissions/{$submission->id}/draft", [])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['remarks']);
+
+        $this->actingAs($officer)
+            ->postJson("/api/officer/staffer-submissions/{$submission->id}/draft", ['remarks' => '   '])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['remarks']);
+
+        $this->assertSame('Pending Review', $submission->fresh()->status);
+
+        // Valid remarks succeed and store trimmed remarks on the Draft
+        $this->actingAs($officer)
+            ->postJson("/api/officer/staffer-submissions/{$submission->id}/draft", [
+                'remarks' => '  Please verify interview quotes in paragraph 2.  ',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $fresh = $submission->fresh();
+        $this->assertSame('Draft', $fresh->status);
+        $this->assertSame('Please verify interview quotes in paragraph 2.', $fresh->remarks);
+    }
 }
