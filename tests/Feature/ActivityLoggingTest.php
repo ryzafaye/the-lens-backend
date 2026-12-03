@@ -30,11 +30,10 @@ class ActivityLoggingTest extends TestCase
             'subject_type',
             'subject_id',
             'subject_name',
-            'remarks',
             'created_at',
         ]));
 
-        foreach (['entity_type', 'entity_id', 'updated_at', 'causer_name', 'causer_role'] as $legacyCol) {
+        foreach (['entity_type', 'entity_id', 'updated_at', 'causer_name', 'causer_role', 'remarks'] as $legacyCol) {
             $this->assertFalse(Schema::hasColumn('activity_logs', $legacyCol));
         }
     }
@@ -152,7 +151,25 @@ class ActivityLoggingTest extends TestCase
             'subject_name' => 'Annual Audit Report',
         ]);
 
-        // 4. Activity Logs API returns normalized user/role + subject fields
+        // 4. Feedback Viewed logs cleanly
+        $feedback = \App\Models\Feedback::create([
+            'name' => 'Student Reader',
+            'email' => 'reader@example.com',
+            'subject' => 'Editorial Suggestion',
+            'message' => 'Consider covering campus elections.',
+            'is_read' => false,
+        ]);
+
+        $this->actingAs($president)->patchJson("/api/officer/feedback-inbox/{$feedback->id}/read")->assertStatus(200);
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $president->id,
+            'action' => 'Viewed Feedback',
+            'subject_type' => 'Feedback',
+            'subject_id' => $feedback->id,
+            'subject_name' => 'Editorial Suggestion',
+        ]);
+
+        // 5. Activity Logs API returns normalized user/role + subject fields
         $logsResp = $this->actingAs($president)->getJson('/api/officer/activity-logs')->assertStatus(200);
         $first = $logsResp->json('0');
         $this->assertNotNull($first['user']['full_name'] ?? null);

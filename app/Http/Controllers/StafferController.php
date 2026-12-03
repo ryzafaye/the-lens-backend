@@ -27,7 +27,9 @@ class StafferController extends Controller
         'is_archived',
         'remarks',
         'views',
+        'likes',
         'shares',
+        'favorites',
         'published_at',
         'created_at',
         'updated_at',
@@ -73,31 +75,39 @@ class StafferController extends Controller
 
     public function submitArticle(Request $request): JsonResponse
     {
-        $categories = Cache::remember('all_categories', 86400, fn () => Category::all());
-        $users = Cache::remember('active_users_composer_list', 3600, function () {
-            return User::with('role:id,role_name')
-                ->where(function ($q) {
-                    $q->whereNull('account_status')
-                      ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
-                })
-                ->orderBy('full_name')
-                ->get(['id', 'full_name', 'student_number', 'role_id'])
-                ->map(fn (User $u) => [
-                    'id' => (int) $u->id,
-                    'name' => (string) $u->full_name,
-                    'role' => $u->role?->role_name ?? 'Member',
-                    'studentNumber' => (string) ($u->student_number ?? ''),
-                ])
-                ->values()
-                ->all();
+        $meta = Cache::remember('officer:write-article:meta', 600, function () {
+            $categories = Cache::remember('all_categories', 86400, fn () => Category::all());
+            $users = Cache::remember('active_users_composer_list', 3600, function () {
+                return User::with('role:id,role_name')
+                    ->where(function ($q) {
+                        $q->whereNull('account_status')
+                          ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
+                    })
+                    ->orderBy('full_name')
+                    ->get(['id', 'full_name', 'student_number', 'role_id'])
+                    ->map(fn (User $u) => [
+                        'id' => (int) $u->id,
+                        'name' => (string) $u->full_name,
+                        'role' => $u->role?->role_name ?? 'Member',
+                        'studentNumber' => (string) ($u->student_number ?? ''),
+                    ])
+                    ->values()
+                    ->all();
+            });
+
+            return [
+                'categories' => $categories,
+                'users' => $users,
+            ];
         });
 
         $drafts = Article::with(['category', 'user', 'authors:id,full_name', 'coverImage.uploader'])
+            ->select(self::LIST_COLUMNS)
             ->where('user_id', Auth::id())
             ->whereRaw('LOWER(status) = ?', ['draft'])
             ->latest('updated_at')
             ->get()
-            ->map(fn (Article $art) => $this->formatSubmission($art))
+            ->map(fn (Article $art) => $this->formatSubmission($art, false))
             ->values();
 
         $editingDraft = null;
@@ -108,13 +118,13 @@ class StafferController extends Controller
                 ->whereRaw('LOWER(status) = ?', ['draft'])
                 ->find($draftId);
             if ($draft) {
-                $editingDraft = $this->formatSubmission($draft);
+                $editingDraft = $this->formatSubmission($draft, true);
             }
         }
 
         return response()->json([
-            'categories' => $categories,
-            'users' => $users,
+            'categories' => $meta['categories'],
+            'users' => $meta['users'],
             'drafts' => $drafts,
             'editingDraft' => $editingDraft,
         ]);
@@ -291,7 +301,9 @@ class StafferController extends Controller
             'remarks' => $article->remarks,
             'canEdit' => $canEdit,
             'views' => (int) ($article->views ?? 0),
+            'likes' => (int) ($article->likes ?? 0),
             'shares' => (int) ($article->shares ?? 0),
+            'favorites' => (int) ($article->favorites ?? 0),
             'date' => $article->created_at ? $article->created_at->format('M d, Y') : date('M d, Y'),
             'rawDate' => $article->updated_at ? $article->updated_at->toIso8601String() : now()->toIso8601String(),
             'author' => $article->formatAuthorsByline(),

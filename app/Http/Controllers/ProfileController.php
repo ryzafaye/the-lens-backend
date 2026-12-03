@@ -23,6 +23,12 @@ class ProfileController extends Controller
         }
         $user->loadMissing('role');
 
+        if ($request->has('student_number')) {
+            $request->merge([
+                'student_number' => strtoupper(trim((string) $request->input('student_number', ''))),
+            ]);
+        }
+
         if ($request->has('email')) {
             $request->merge([
                 'email' => strtolower(trim((string) $request->input('email', ''))),
@@ -30,18 +36,23 @@ class ProfileController extends Controller
         }
 
         $validated = $request->validate([
-            'full_name' => ['required', 'string', 'max:80'],
-            'student_number' => ['required', 'string', 'max:30', 'unique:users,student_number,' . $user->id],
+            'full_name' => ['required', 'string', 'min:2', 'max:80'],
+            'student_number' => ['required', 'string', 'regex:/^\d{4}-\d{5}-BN-0$/', 'max:30', 'unique:users,student_number,' . $user->id],
             'email' => ['sometimes', 'required', 'string', 'email:rfc', 'max:255', 'unique:users,email,' . $user->id],
             'avatar' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:3072'],
         ], [
+            'full_name.required' => 'Full name is required.',
+            'full_name.min' => 'Please enter a valid full name (at least 2 characters).',
+            'student_number.required' => 'Student number is required.',
+            'student_number.regex' => 'Invalid format. Use format: YEAR-5DIGIT-BN-0 (e.g. 2024-00010-BN-0).',
+            'student_number.unique' => 'This student number is already registered to another account.',
             'email.required' => 'Email address is required.',
             'email.email' => 'Please enter a valid email address.',
             'email.unique' => 'This email address is already used by another account.',
         ]);
 
         $user->full_name = trim($validated['full_name']);
-        $user->student_number = trim($validated['student_number']);
+        $user->student_number = strtoupper(trim($validated['student_number']));
         if (array_key_exists('email', $validated)) {
             $user->email = strtolower(trim($validated['email']));
         }
@@ -244,8 +255,27 @@ class ProfileController extends Controller
 
         $request->validate([
             'current_password' => ['required', 'string'],
-            'new_password' => ['required', 'string', 'min:6', 'confirmed', 'different:current_password'],
+            'new_password' => [
+                'required',
+                'string',
+                'min:6',
+                'confirmed',
+                'different:current_password',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $pw = (string) $value;
+                    $missing = [];
+                    if (!preg_match('/[A-Z]/', $pw)) $missing[] = 'uppercase letter';
+                    if (!preg_match('/[a-z]/', $pw)) $missing[] = 'lowercase letter';
+                    if (!preg_match('/[0-9]/', $pw)) $missing[] = 'number';
+                    if (!preg_match('/[^A-Za-z0-9\s]/', $pw)) $missing[] = 'symbol';
+                    if (!empty($missing)) {
+                        $fail('Password must include at least one ' . implode(', ', $missing) . '.');
+                    }
+                },
+            ],
         ], [
+            'current_password.required' => 'Current password is required.',
+            'new_password.required' => 'New password is required.',
             'new_password.different' => 'The new password must be different from your current password.',
             'new_password.confirmed' => 'New password confirmation does not match.',
             'new_password.min' => 'The new password must be at least 6 characters.',
@@ -254,7 +284,10 @@ class ProfileController extends Controller
         if (!Hash::check($request->current_password, $user->password)) {
             if ($request->wantsJson()) {
                 return response()->json([
-                    'message' => 'The provided current password does not match our records.'
+                    'message' => 'The provided current password does not match our records.',
+                    'errors' => [
+                        'current_password' => ['The provided current password does not match our records.'],
+                    ],
                 ], 422);
             }
             return back()->withErrors(['current_password' => 'The provided current password does not match our records.']);

@@ -269,7 +269,7 @@ class ProfileAvatarUploadTest extends TestCase
         $role = Role::firstOrCreate(['role_name' => 'Writer']);
         $user = User::create([
             'role_id' => $role->id,
-            'student_number' => '2023-00006-REPU-0',
+            'student_number' => '2023-00016-BN-0',
             'full_name' => 'Original Name',
             'email' => 'writer6_rep@test.com',
             'password' => Hash::make('password123'),
@@ -297,7 +297,7 @@ class ProfileAvatarUploadTest extends TestCase
 
         $response = $this->actingAs($user)->postJson('/api/profile/update-info', [
             'full_name' => 'Original Name',
-            'student_number' => '2023-00006-REPU-0',
+            'student_number' => '2023-00016-BN-0',
             'avatar' => $image,
         ]);
 
@@ -313,7 +313,7 @@ class ProfileAvatarUploadTest extends TestCase
         $role = Role::firstOrCreate(['role_name' => 'Writer']);
         $user = User::create([
             'role_id' => $role->id,
-            'student_number' => '2023-00006-REM-0',
+            'student_number' => '2023-00026-BN-0',
             'full_name' => 'Remove Name',
             'email' => 'writer6_rem@test.com',
             'password' => Hash::make('password123'),
@@ -331,7 +331,7 @@ class ProfileAvatarUploadTest extends TestCase
 
         $response = $this->actingAs($user)->postJson('/api/profile/update-info', [
             'full_name' => 'Remove Name',
-            'student_number' => '2023-00006-REM-0',
+            'student_number' => '2023-00026-BN-0',
             'remove_avatar' => '1',
         ]);
 

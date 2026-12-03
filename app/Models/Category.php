@@ -27,11 +27,16 @@ class Category extends Model
     public static function clearCategoryCaches(): void
     {
         try {
+            Cache::forget('public:home');
             Cache::forget('public_home_data_web');
             Cache::forget('public_home_data_api');
             Cache::forget('public_categories_all');
             Cache::forget('all_categories');
             Cache::forget('all_categories_map_id_name');
+            Cache::forget('officer:write-article:meta');
+            Cache::forget('officer:dashboard');
+            Article::forgetRegisteredCacheKeys('cache_registry:public_category');
+            Article::forgetRegisteredCacheKeys('cache_registry:public_archive');
         } catch (\Throwable $e) {}
     }
 

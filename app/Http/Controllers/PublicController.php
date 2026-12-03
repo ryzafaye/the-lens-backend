@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -36,6 +37,7 @@ class PublicController extends Controller
         'views',
         'likes',
         'shares',
+        'favorites',
         'created_at',
     ];
 
@@ -117,7 +119,7 @@ class PublicController extends Controller
             return Category::select(['id', 'name', 'slug'])->get();
         });
 
-        $props = Cache::remember('public_home_data_api', 600, function () use ($categories) {
+        $props = Cache::remember('public:home', 300, function () use ($categories) {
             $baseQuery = Article::with([
                 'coverImage:id,article_id,file_url,is_cover',
                 'user:id,full_name,role_id',
@@ -191,9 +193,10 @@ class PublicController extends Controller
                     'author' => $authorName,
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorUrl,
-                    'views' => $article->views,
+                    'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
-                    'shares' => $article->shares,
+                    'shares' => (int) ($article->shares ?? 0),
+                    'favorites' => (int) ($article->favorites ?? 0),
                     'readMinutes' => $readMinutes,
                 ];
             };
@@ -215,6 +218,8 @@ class PublicController extends Controller
                 })->values(),
             ];
         });
+
+        Cache::put('public_home_data_api', $props, 300);
 
         return response()->json([
             'props' => $props,
@@ -246,9 +251,10 @@ class PublicController extends Controller
             'author' => $authorName,
             'authorId' => $article->user_id,
             'authorUrl' => $authorUrl,
-            'views' => $article->views,
+            'views' => (int) ($article->views ?? 0),
             'likes' => (int) ($article->likes ?? 0),
-            'shares' => $article->shares,
+            'shares' => (int) ($article->shares ?? 0),
+            'favorites' => (int) ($article->favorites ?? 0),
             'readMinutes' => $readMinutes,
             'isArchived' => $article->isEffectivelyArchived(),
             'isFeatured' => (bool) ($article->is_featured ?? false),
@@ -267,6 +273,40 @@ class PublicController extends Controller
         $sortBy = (string) $request->query('sort', 'newest');
         $dateType = (string) $request->query('dateType', 'any');
         $dateValue = (string) $request->query('dateValue', '');
+        $page = max(1, (int) $request->query('page', 1));
+
+        $canCacheArchive = $basePath === '/archive'
+            && $queryParam === ''
+            && $dateType === 'any'
+            && $dateValue === ''
+            && $sortBy === 'newest';
+
+        if ($canCacheArchive) {
+            $yearKey = $yearParam !== '' ? strtolower($yearParam) : 'all';
+            $catKey = strtolower(trim($categoryParam ?: 'all'));
+            $archiveCacheKey = "public:archive:{$yearKey}:{$catKey}:page:{$page}";
+
+            $payload = Article::rememberRegisteredCache(
+                'cache_registry:public_archive',
+                $archiveCacheKey,
+                300,
+                fn () => $this->compileFilteredArticlesPayload($request, $baseQuery, $basePath)
+            );
+
+            return response()->json($payload);
+        }
+
+        return response()->json($this->compileFilteredArticlesPayload($request, $baseQuery, $basePath));
+    }
+
+    protected function compileFilteredArticlesPayload(Request $request, $baseQuery, string $basePath): array
+    {
+        $categoryParam = (string) $request->query('category', 'All');
+        $yearParam = trim((string) $request->query('year', 'all'));
+        $queryParam = trim((string) $request->query('q', ''));
+        $sortBy = (string) $request->query('sort', 'newest');
+        $dateType = (string) $request->query('dateType', 'any');
+        $dateValue = (string) $request->query('dateValue', '');
 
         $availableYears = (clone $baseQuery)
             ->select(['published_at', 'created_at'])
@@ -278,13 +318,15 @@ class PublicController extends Controller
             ->values()
             ->all();
 
-        $articlesQuery = (clone $baseQuery)->with([
-            'coverImage:id,article_id,file_url,is_cover',
-            'user:id,full_name,role_id',
-            'user.role:id,role_name',
-            'authors:id,full_name',
-            'category:id,name,slug',
-        ]);
+        $articlesQuery = (clone $baseQuery)
+            ->with([
+                'coverImage:id,article_id,file_url,is_cover',
+                'user:id,full_name,role_id',
+                'user.role:id,role_name',
+                'authors:id,full_name',
+                'category:id,name,slug',
+            ])
+            ->select(self::LIST_COLUMNS);
 
         if ($yearParam !== '' && strtolower($yearParam) !== 'all' && is_numeric($yearParam)) {
             $yearInt = (int) $yearParam;
@@ -349,10 +391,10 @@ class PublicController extends Controller
             ];
         })->values();
 
-        return response()->json([
+        return [
             'props' => [
-                'articles' => $articles->map(fn (Article $a) => $this->formatArticleListItem($a))->values(),
-                'pagination' => $pagination,
+                'articles' => $articles->map(fn (Article $a) => $this->formatArticleListItem($a))->values()->all(),
+                'pagination' => $pagination->all(),
                 'categories' => $categories,
                 'years' => $availableYears,
                 'filters' => [
@@ -366,7 +408,7 @@ class PublicController extends Controller
                 'total' => $articles->total(),
             ],
             'shared' => new \stdClass(),
-        ]);
+        ];
     }
 
     /**
@@ -408,7 +450,8 @@ class PublicController extends Controller
             ]);
         }
 
-        $articles = Article::with(['coverImage:id,article_id,file_url,is_cover', 'user:id,full_name,role_id', 'category:id,name,slug'])
+        $articles = Article::with(['coverImage:id,article_id,file_url,is_cover', 'user:id,full_name,role_id', 'authors:id,full_name', 'category:id,name,slug'])
+            ->select(self::LIST_COLUMNS)
             ->publicReadable()
             ->whereIn('id', $ids->all())
             ->get()
@@ -444,10 +487,9 @@ class PublicController extends Controller
     {
         $slug = strtolower(trim($category_slug));
         $page = max(1, (int) request()->query('page', 1));
-        $cacheVersion = (int) Cache::get('public_articles_cache_v', 1);
-        $cacheKey = "public_category_{$slug}_p{$page}_v{$cacheVersion}";
+        $cacheKey = "public:category:{$slug}:page:{$page}";
 
-        $payload = Cache::remember($cacheKey, 300, function () use ($slug) {
+        $payload = Article::rememberRegisteredCache('cache_registry:public_category', $cacheKey, 300, function () use ($slug) {
             if ($slug === 'latest') {
                 $articlesQuery = Article::with([
                     'coverImage:id,article_id,file_url,is_cover',
@@ -528,9 +570,10 @@ class PublicController extends Controller
                     'author' => $authorName,
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorName ? ('/author/' . $article->user_id) : null,
-                    'views' => $article->views,
+                    'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
-                    'shares' => $article->shares,
+                    'shares' => (int) ($article->shares ?? 0),
+                    'favorites' => (int) ($article->favorites ?? 0),
                     'readMinutes' => $readMinutes,
                 ];
             };
@@ -572,6 +615,18 @@ class PublicController extends Controller
      */
     public function apiArticle(string $article_slug): JsonResponse
     {
+        $cacheKey = "public:article:{$article_slug}";
+        $payload = Cache::get($cacheKey);
+
+        if ($payload && isset($payload['props']['article']['id'])) {
+            $articleId = (int) $payload['props']['article']['id'];
+            DB::table('articles')->where('id', $articleId)->increment('views');
+            $payload['props']['article']['views'] = (int) ($payload['props']['article']['views'] ?? 0) + 1;
+            Cache::put($cacheKey, $payload, 300);
+
+            return response()->json($payload);
+        }
+
         $article = Article::with(['coverImage.uploader.role', 'user.role', 'authors.role', 'approver:id,full_name', 'category'])
             ->where(function ($q) use ($article_slug) {
                 $q->where('slug', $article_slug);
@@ -586,7 +641,8 @@ class PublicController extends Controller
             return response()->json(['message' => 'Article not found'], 404);
         }
 
-        $article->increment('views');
+        DB::table('articles')->where('id', $article->id)->increment('views');
+        $article->views = (int) ($article->views ?? 0) + 1;
 
         $relatedArticles = Article::with([
             'coverImage:id,article_id,file_url,is_cover',
@@ -626,8 +682,25 @@ class PublicController extends Controller
         $raw = $article->content ?: $article->excerpt ?: '';
         $cleanContent = preg_replace('/<script\b[^>]*>(.*?)<\/script>/is', '', $raw);
         $cleanContent = preg_replace('/<iframe\b[^>]*>(.*?)<\/iframe>/is', '', $cleanContent);
-        if (!str_contains($cleanContent, '<p>') && !str_contains($cleanContent, '<div') && !str_contains($cleanContent, '<h')) {
-            $cleanContent = '<p>' . nl2br(e($cleanContent)) . '</p>';
+        if (!preg_match('/<(?:p|div|h[1-6]|ul|ol|blockquote)\b/i', $cleanContent)) {
+            $lines = preg_split('/\r?\n/', trim($cleanContent)) ?: [];
+            $blocks = [];
+            $pendingBlank = false;
+            foreach ($lines as $line) {
+                $trimmed = trim($line);
+                if ($trimmed === '') {
+                    if (!empty($blocks)) {
+                        $pendingBlank = true;
+                    }
+                    continue;
+                }
+                if ($pendingBlank) {
+                    $blocks[] = '<p><br></p>';
+                    $pendingBlank = false;
+                }
+                $blocks[] = '<p>' . e($trimmed) . '</p>';
+            }
+            $cleanContent = implode('', $blocks);
         }
 
         $shapeArticle = function (Article $a) {
@@ -646,9 +719,10 @@ class PublicController extends Controller
                 'excerpt' => $a->excerpt,
                 'author' => $a->formatAuthorsByline(null),
                 'authorId' => $a->user_id,
-                'views' => $a->views,
+                'views' => (int) ($a->views ?? 0),
                 'likes' => (int) ($a->likes ?? 0),
-                'shares' => $a->shares,
+                'shares' => (int) ($a->shares ?? 0),
+                'favorites' => (int) ($a->favorites ?? 0),
                 'readMinutes' => $rm,
             ];
         };
@@ -663,7 +737,7 @@ class PublicController extends Controller
             'avatar' => $u->avatar_url,
         ])->values()->all();
 
-        return response()->json([
+        $responsePayload = Article::rememberRegisteredCache('cache_registry:public_article', $cacheKey, 300, fn () => [
             'props' => [
                 'article' => [
                     'id' => $article->id,
@@ -693,17 +767,20 @@ class PublicController extends Controller
                         'full_name' => $article->approver->full_name,
                     ] : null,
                     'publishedAt' => $article->published_at ? $article->published_at->format('M j, Y') : $article->created_at->format('M j, Y'),
-                    'views' => $article->views,
+                    'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
-                    'shares' => $article->shares,
+                    'shares' => (int) ($article->shares ?? 0),
+                    'favorites' => (int) ($article->favorites ?? 0),
                     'readMinutes' => $readingTime,
                     'readingTime' => $readingTime . ' min read',
                     'isArchived' => $article->isEffectivelyArchived(),
                 ],
-                'relatedArticles' => $relatedArticles->map($shapeArticle)->values(),
+                'relatedArticles' => $relatedArticles->map($shapeArticle)->values()->all(),
             ],
             'shared' => new \stdClass(),
         ]);
+
+        return response()->json($responsePayload);
     }
 
     /**
@@ -922,21 +999,21 @@ class PublicController extends Controller
         $likedFlag = $request->input('liked');
 
         if ($action === 'unlike' || $likedFlag === false || $likedFlag === 'false' || $likedFlag === 0) {
-            Article::where('id', $article->id)
+            DB::table('articles')
+                ->where('id', $article->id)
                 ->where('likes', '>', 0)
                 ->decrement('likes');
         } else {
-            $article->increment('likes');
+            DB::table('articles')->where('id', $article->id)->increment('likes');
         }
 
-        Cache::forget('public_home_data_api');
-        Cache::forget('public_home_data_web');
+        Article::clearArticleCaches($article);
 
-        $fresh = $article->fresh();
+        $freshLikes = (int) DB::table('articles')->where('id', $article->id)->value('likes');
 
         return response()->json([
             'success' => true,
-            'likes' => (int) ($fresh?->likes ?? 0),
+            'likes' => $freshLikes,
         ]);
     }
 
@@ -946,14 +1023,47 @@ class PublicController extends Controller
     public function share(int|string $id): JsonResponse
     {
         $article = Article::findOrFail($id);
-        $article->increment('shares');
+        DB::table('articles')->where('id', $article->id)->increment('shares');
 
-        Cache::forget('public_home_data_api');
-        Cache::forget('public_home_data_web');
+        Article::clearArticleCaches($article);
+
+        $freshShares = (int) DB::table('articles')->where('id', $article->id)->value('shares');
 
         return response()->json([
             'success' => true,
-            'shares' => $article->shares,
+            'shares' => $freshShares,
+        ]);
+    }
+
+    /**
+     * Track adding/removing an article from reader favorites (`articles.favorites`).
+     */
+    public function favorite(Request $request, string $slug): JsonResponse
+    {
+        $validated = $request->validate([
+            'action' => 'required|in:add,remove',
+        ]);
+
+        $article = Article::where('slug', $slug)
+            ->when(is_numeric($slug), fn ($q) => $q->orWhere('id', (int) $slug))
+            ->firstOrFail();
+
+        if ($validated['action'] === 'remove') {
+            DB::table('articles')
+                ->where('id', $article->id)
+                ->where('favorites', '>', 0)
+                ->decrement('favorites');
+        } else {
+            DB::table('articles')->where('id', $article->id)->increment('favorites');
+        }
+
+        Article::clearArticleCaches($article);
+
+        $freshFavorites = (int) DB::table('articles')->where('id', $article->id)->value('favorites');
+
+        return response()->json([
+            'success' => true,
+            'favorites' => $freshFavorites,
         ]);
     }
 

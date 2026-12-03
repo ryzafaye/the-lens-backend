@@ -20,7 +20,6 @@ class ActivityLog extends Model
         'subject_type',
         'subject_id',
         'subject_name',
-        'remarks',
     ];
 
     /**
@@ -39,6 +38,16 @@ class ActivityLog extends Model
                   ->whereRaw("LOWER(action) NOT LIKE '%password%'");
             });
         });
+
+        $invalidateActivityCaches = function () {
+            try {
+                \Illuminate\Support\Facades\Cache::forget('officer:dashboard');
+                Article::forgetRegisteredCacheKeys('cache_registry:officer_activity_logs');
+            } catch (\Throwable $e) {}
+        };
+
+        static::saved($invalidateActivityCaches);
+        static::deleted($invalidateActivityCaches);
     }
 
     /**
@@ -102,7 +111,6 @@ class ActivityLog extends Model
             'subject_type' => $resolvedType ?: 'Article',
             'subject_id' => $resolvedId,
             'subject_name' => $resolvedName ? mb_substr((string) $resolvedName, 0, 255) : null,
-            'remarks' => $remarks !== null && trim($remarks) !== '' ? trim($remarks) : null,
         ]);
     }
 
@@ -155,7 +163,6 @@ class ActivityLog extends Model
             'subject_type' => $subjectType,
             'subject_id' => $this->subject_id,
             'subject_name' => $subjectName,
-            'remarks' => $this->remarks,
             'subjectType' => $subjectType,
             'subjectName' => $subjectName,
             'statementBefore' => $statementParts['before_subject'],
@@ -198,6 +205,8 @@ class ActivityLog extends Model
             $typePhrase = 'the media asset';
         } elseif (in_array($lowerType, ['editorial cartoon', 'cartoon'])) {
             $typePhrase = 'the editorial cartoon';
+        } elseif ($lowerType === 'feedback') {
+            $typePhrase = 'the feedback message';
         }
 
         $cleanSubjectName = trim($subjectName ?? '');
@@ -273,6 +282,12 @@ class ActivityLog extends Model
             $beforeSubject = 'deactivated the account for';
         } elseif ($actionLower === 'activated account for') {
             $beforeSubject = 'activated the account for';
+        } elseif ($actionLower === 'viewed feedback' || $actionLower === 'read feedback') {
+            $beforeSubject = 'viewed the feedback message';
+        } elseif ($actionLower === 'pinned homepage top headline') {
+            $beforeSubject = 'pinned as Homepage Top Headline';
+        } elseif ($actionLower === 'unpinned homepage top headline') {
+            $beforeSubject = 'removed Homepage Top Headline pin from';
         } elseif ($actionLower === 'approved visual artwork') {
             $beforeSubject = 'approved the visual artwork';
         } elseif ($actionLower === 'submitted editorial cartoon') {

@@ -172,6 +172,28 @@ class FinancialRecord extends Model
     ];
 
     /**
+     * Invalidate cached transparency and dashboard metrics whenever financial records change.
+     */
+    protected static function booted(): void
+    {
+        static::saved(function () {
+            try {
+                \Illuminate\Support\Facades\Cache::forget('public_transparency_records');
+                \Illuminate\Support\Facades\Cache::forget('officer:dashboard');
+                Article::forgetRegisteredCacheKeys('cache_registry:officer_activity_logs');
+            } catch (\Throwable $e) {}
+        });
+
+        static::deleted(function () {
+            try {
+                \Illuminate\Support\Facades\Cache::forget('public_transparency_records');
+                \Illuminate\Support\Facades\Cache::forget('officer:dashboard');
+                Article::forgetRegisteredCacheKeys('cache_registry:officer_activity_logs');
+            } catch (\Throwable $e) {}
+        });
+    }
+
+    /**
      * The officer who uploaded this financial record.
      */
     public function uploader(): BelongsTo

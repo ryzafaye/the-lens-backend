@@ -32,6 +32,7 @@ class Article extends Model
         'views',
         'likes',
         'shares',
+        'favorites',
         'remarks',
         'published_at'
     ];
@@ -41,6 +42,10 @@ class Article extends Model
         'archived_at' => 'datetime',
         'is_archived' => 'boolean',
         'is_featured' => 'boolean',
+        'views' => 'integer',
+        'likes' => 'integer',
+        'shares' => 'integer',
+        'favorites' => 'integer',
     ];
 
     /**
@@ -197,32 +202,93 @@ class Article extends Model
     }
 
     /**
+     * Track dynamic cache keys (category pages, archive pages, article pages, activity logs)
+     * so file/database cache stores can forget every exact key cleanly on mutation.
+     */
+    public static function rememberRegisteredCache(string $registryKey, string $cacheKey, int $ttlSeconds, callable $callback): mixed
+    {
+        if (Cache::has($cacheKey)) {
+            return Cache::get($cacheKey);
+        }
+
+        $value = $callback();
+        if ($value !== null) {
+            Cache::put($cacheKey, $value, $ttlSeconds);
+            try {
+                $registered = Cache::get($registryKey, []);
+                if (!is_array($registered)) {
+                    $registered = [];
+                }
+                if (!in_array($cacheKey, $registered, true)) {
+                    $registered[] = $cacheKey;
+                    if (count($registered) > 200) {
+                        $registered = array_slice($registered, -200);
+                    }
+                    Cache::put($registryKey, $registered, 86400);
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        return $value;
+    }
+
+    public static function forgetRegisteredCacheKeys(string $registryKey): void
+    {
+        try {
+            $registered = Cache::get($registryKey, []);
+            if (is_array($registered)) {
+                foreach ($registered as $key) {
+                    if (is_string($key) && $key !== '') {
+                        Cache::forget($key);
+                    }
+                }
+            }
+            Cache::forget($registryKey);
+        } catch (\Throwable $e) {}
+    }
+
+    /**
      * Automatically invalidates relevant cache keys whenever articles are created, updated, or deleted.
      */
     public static function clearArticleCaches(?Article $article = null): void
     {
         try {
+            Cache::forget('public:home');
             Cache::forget('public_home_data_web');
             Cache::forget('public_home_data_api');
             Cache::forget('public_categories_all');
             Cache::forget('all_categories');
             Cache::forget('all_categories_map_id_name');
+            Cache::forget('officer:dashboard');
             Cache::put('article_workflow_cache_v', ((int) Cache::get('article_workflow_cache_v', 1)) + 1, 86400);
             Cache::put('public_articles_cache_v', ((int) Cache::get('public_articles_cache_v', 1)) + 1, 86400);
+
+            static::forgetRegisteredCacheKeys('cache_registry:public_category');
+            static::forgetRegisteredCacheKeys('cache_registry:public_archive');
+            static::forgetRegisteredCacheKeys('cache_registry:officer_activity_logs');
+            static::forgetRegisteredCacheKeys('cache_registry:officer_write_drafts');
 
             if ($article) {
                 if ($article->slug) {
                     Cache::forget("public_article_{$article->slug}");
+                    Cache::forget("public:article:{$article->slug}");
                 }
                 if ($article->id) {
                     Cache::forget("public_article_{$article->id}");
+                    Cache::forget("public:article:{$article->id}");
                 }
                 if ($article->user_id) {
                     Cache::forget("writer_manage_articles_{$article->user_id}");
+                    Cache::forget("officer:write-article:drafts:{$article->user_id}");
+                }
+                if ($article->created_by) {
+                    Cache::forget("officer:write-article:drafts:{$article->created_by}");
                 }
                 if ($article->category_id) {
                     Cache::forget("public_category_articles_{$article->category_id}");
                 }
+            } else {
+                static::forgetRegisteredCacheKeys('cache_registry:public_article');
             }
         } catch (\Throwable $e) {}
     }

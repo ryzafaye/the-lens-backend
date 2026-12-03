@@ -14,8 +14,10 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\ArticleImageService;
 use App\Services\FeedbackService;
+use App\Services\PerformanceReportService;
 use App\Services\RolePermissionService;
 use App\Traits\LogsActivity;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -44,6 +46,7 @@ class OfficerController extends Controller
         'views',
         'likes',
         'shares',
+        'favorites',
         'published_at',
         'created_at',
         'updated_at',
@@ -60,93 +63,363 @@ class OfficerController extends Controller
         $user = Auth::user();
         $user->loadMissing('role');
 
-        $agg = Article::selectRaw("
-            COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived THEN 1 END) as published_count,
-            COUNT(CASE WHEN LOWER(status) = 'unpublished' AND NOT is_archived THEN 1 END) as unpublished_count,
-            COUNT(CASE WHEN is_archived OR LOWER(status) = 'archived' THEN 1 END) as archived_count,
-            COUNT(CASE WHEN LOWER(status) = 'pending review' AND NOT is_archived THEN 1 END) as pending_review_count,
-            COUNT(CASE WHEN user_id = ? AND LOWER(status) = 'draft' THEN 1 END) as my_drafts_count,
-            COALESCE(SUM(CASE WHEN LOWER(status) = 'published' THEN views ELSE 0 END), 0) as total_views
-        ", [$user->id])->first();
+        $payload = Cache::remember('officer:dashboard', 120, function () {
+            $nowPh = Carbon::now('Asia/Manila');
+            $curMonthStartUtc = $nowPh->copy()->startOfMonth()->timezone('UTC')->toDateTimeString();
+            $prevMonthStartUtc = $nowPh->copy()->subMonthNoOverflow()->startOfMonth()->timezone('UTC')->toDateTimeString();
+            $sixMonthsStartUtc = $nowPh->copy()->subMonthsNoOverflow(5)->startOfMonth()->timezone('UTC')->toDateTimeString();
 
-        $eagerList = [
-            'user:id,full_name,profile_picture_url,role_id',
-            'user.role:id,role_name',
-            'authors:id,full_name',
-            'approver:id,full_name',
-            'category:id,name',
-            'coverImage:id,article_id,file_url,is_cover,title,uploader_id',
-        ];
+            $driver = DB::getDriverName();
+            $isPgsql = $driver === 'pgsql';
 
-        $pendingSubmissions = Article::with($eagerList)
-            ->select(self::LIST_COLUMNS)
-            ->whereRaw('LOWER(status) = ?', ['pending review'])
-            ->where('is_archived', false)
-            ->latest('updated_at')
-            ->take(6)
-            ->get()
-            ->map(fn (Article $art) => $this->formatArticleSummary($art, false))
-            ->values();
+            // Query 1: Single aggregated KPI, engagement & month-over-month query (+ transparency docs count)
+            if ($isPgsql) {
+                $agg = DB::selectOne("
+                    SELECT
+                        COUNT(*) FILTER (WHERE LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL) AS published,
+                        COUNT(*) FILTER (WHERE LOWER(status) = 'pending review' AND NOT is_archived AND deleted_at IS NULL) AS pending_submissions,
+                        COUNT(*) FILTER (WHERE LOWER(status) = 'draft' AND deleted_at IS NULL) AS drafts,
+                        COUNT(*) FILTER (WHERE LOWER(status) = 'unpublished' AND NOT is_archived AND deleted_at IS NULL) AS unpublished,
+                        COUNT(*) FILTER (WHERE (is_archived OR LOWER(status) = 'archived') AND deleted_at IS NULL) AS archived,
+                        COUNT(*) FILTER (WHERE LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ?) AS published_this_month,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN views ELSE 0 END), 0) AS total_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN likes ELSE 0 END), 0) AS total_likes,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN shares ELSE 0 END), 0) AS total_shares,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN favorites ELSE 0 END), 0) AS total_favorites,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN views ELSE 0 END), 0) AS current_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
+                        (SELECT COUNT(*) FROM financial_records) AS transparency_docs
+                    FROM articles
+                ", [
+                    $curMonthStartUtc,
+                    $curMonthStartUtc,
+                    $prevMonthStartUtc, $curMonthStartUtc,
+                    $curMonthStartUtc,
+                    $prevMonthStartUtc, $curMonthStartUtc,
+                ]);
+            } else {
+                $agg = DB::selectOne("
+                    SELECT
+                        COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN 1 END) AS published,
+                        COUNT(CASE WHEN LOWER(status) = 'pending review' AND NOT is_archived AND deleted_at IS NULL THEN 1 END) AS pending_submissions,
+                        COUNT(CASE WHEN LOWER(status) = 'draft' AND deleted_at IS NULL THEN 1 END) AS drafts,
+                        COUNT(CASE WHEN LOWER(status) = 'unpublished' AND NOT is_archived AND deleted_at IS NULL THEN 1 END) AS unpublished,
+                        COUNT(CASE WHEN (is_archived OR LOWER(status) = 'archived') AND deleted_at IS NULL THEN 1 END) AS archived,
+                        COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN 1 END) AS published_this_month,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN views ELSE 0 END), 0) AS total_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN likes ELSE 0 END), 0) AS total_likes,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN shares ELSE 0 END), 0) AS total_shares,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN favorites ELSE 0 END), 0) AS total_favorites,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN views ELSE 0 END), 0) AS current_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
+                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
+                        (SELECT COUNT(*) FROM financial_records) AS transparency_docs
+                    FROM articles
+                ", [
+                    $curMonthStartUtc,
+                    $curMonthStartUtc,
+                    $prevMonthStartUtc, $curMonthStartUtc,
+                    $curMonthStartUtc,
+                    $prevMonthStartUtc, $curMonthStartUtc,
+                ]);
+            }
 
-        $recentPublished = Article::with($eagerList)
-            ->select(self::LIST_COLUMNS)
-            ->whereRaw('LOWER(status) = ?', ['published'])
-            ->where('is_archived', false)
-            ->latest('published_at')
-            ->take(5)
-            ->get()
-            ->map(fn (Article $art) => $this->formatArticleSummary($art, false))
-            ->values();
+            $viewsTotal = (int) ($agg->total_views ?? 0);
+            $likesTotal = (int) ($agg->total_likes ?? 0);
+            $sharesTotal = (int) ($agg->total_shares ?? 0);
+            $favoritesTotal = (int) ($agg->total_favorites ?? 0);
+            $engagementRate = round((($likesTotal + $sharesTotal + $favoritesTotal) / max($viewsTotal, 1)) * 100, 2);
 
-        $recentActivities = ActivityLog::with([
-            'user:id,full_name,role_id,profile_picture_url',
-            'user.role:id,role_name',
-        ])
-            ->latest('created_at')
-            ->take(6)
-            ->get()
-            ->map->formatForTimeline()
-            ->values();
+            $curMonthViews = (int) ($agg->current_month_views ?? 0);
+            $prevMonthViews = (int) ($agg->previous_month_views ?? 0);
+            $curMonthInter = (int) ($agg->current_month_interactions ?? 0);
+            $prevMonthInter = (int) ($agg->previous_month_interactions ?? 0);
 
-        return response()->json([
+            $pctDelta = static function (int $cur, int $prev): float {
+                if ($prev > 0) {
+                    return round((($cur - $prev) / $prev) * 100, 1);
+                }
+
+                return $cur > 0 ? 100.0 : 0.0;
+            };
+
+            // Query 2: Single grouped query returning category_breakdown AND last 6 months monthly_trend
+            $monthExpr = $isPgsql
+                ? "to_char(COALESCE(published_at, created_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Manila', 'YYYY-MM')"
+                : "strftime('%Y-%m', COALESCE(published_at, created_at))";
+
+            $groupedRows = DB::select("
+                SELECT 'cat' AS kind, c.name AS label, COALESCE(c.slug, '') AS key_slug, COUNT(a.id) AS article_count, COALESCE(SUM(a.views), 0) AS total_views
+                FROM categories c
+                LEFT JOIN articles a ON a.category_id = c.id AND LOWER(a.status) IN ('published', 'archived') AND a.deleted_at IS NULL
+                GROUP BY c.id, c.name, c.slug
+                UNION ALL
+                SELECT 'month' AS kind, {$monthExpr} AS label, {$monthExpr} AS key_slug, COUNT(id) AS article_count, COALESCE(SUM(views), 0) AS total_views
+                FROM articles
+                WHERE deleted_at IS NULL AND LOWER(status) IN ('published', 'archived') AND COALESCE(published_at, created_at) >= ?
+                GROUP BY {$monthExpr}
+            ", [$sixMonthsStartUtc]);
+
+            $categoryBreakdown = collect($groupedRows)
+                ->where('kind', 'cat')
+                ->map(fn ($r) => [
+                    'name' => (string) $r->label,
+                    'slug' => (string) $r->key_slug,
+                    'articles' => (int) ($r->article_count ?? 0),
+                    'views' => (int) ($r->total_views ?? 0),
+                ])
+                ->sortByDesc('views')
+                ->values()
+                ->all();
+
+            $monthMap = collect($groupedRows)
+                ->where('kind', 'month')
+                ->keyBy('label');
+
+            $monthlyTrend = [];
+            for ($i = 5; $i >= 0; $i--) {
+                $m = $nowPh->copy()->subMonthsNoOverflow($i);
+                $ym = $m->format('Y-m');
+                $row = $monthMap->get($ym);
+                $monthlyTrend[] = [
+                    'month_key' => $ym,
+                    'label' => $m->format('M Y'),
+                    'short_label' => $m->format('M'),
+                    'articles_published' => (int) ($row->article_count ?? 0),
+                    'total_views' => (int) ($row->total_views ?? 0),
+                ];
+            }
+
+            // Query 3: Top 5 performing published articles + Latest 5 Pending Review submissions (single query, zero content column)
+            $boolTrue = $isPgsql ? 'TRUE' : '1';
+            $boolFalse = $isPgsql ? 'FALSE' : '0';
+            $feedRows = DB::select("
+                SELECT * FROM (
+                    SELECT 'top' AS feed_group, a.id, a.title, a.slug, a.excerpt, a.category_id, COALESCE(c.name, 'General') AS category_name,
+                           a.user_id, u.full_name AS author_name, u.profile_picture_url AS author_avatar_raw, COALESCE(r.role_name, 'Member') AS author_role,
+                           img.file_url AS cover_url_raw, a.status, a.is_archived, a.is_featured,
+                           a.views, a.likes, a.shares, a.favorites, a.published_at, a.updated_at, a.created_at
+                    FROM articles a
+                    LEFT JOIN categories c ON c.id = a.category_id
+                    LEFT JOIN users u ON u.id = a.user_id
+                    LEFT JOIN roles r ON r.id = u.role_id
+                    LEFT JOIN article_images img ON img.article_id = a.id AND img.is_cover = {$boolTrue}
+                    WHERE LOWER(a.status) = 'published' AND a.is_archived = {$boolFalse} AND a.deleted_at IS NULL
+                    ORDER BY a.views DESC, a.published_at DESC
+                    LIMIT 5
+                ) top_articles
+                UNION ALL
+                SELECT * FROM (
+                    SELECT 'pending' AS feed_group, a.id, a.title, a.slug, a.excerpt, a.category_id, COALESCE(c.name, 'General') AS category_name,
+                           a.user_id, u.full_name AS author_name, u.profile_picture_url AS author_avatar_raw, COALESCE(r.role_name, 'Member') AS author_role,
+                           img.file_url AS cover_url_raw, a.status, a.is_archived, a.is_featured,
+                           a.views, a.likes, a.shares, a.favorites, a.published_at, a.updated_at, a.created_at
+                    FROM articles a
+                    LEFT JOIN categories c ON c.id = a.category_id
+                    LEFT JOIN users u ON u.id = a.user_id
+                    LEFT JOIN roles r ON r.id = u.role_id
+                    LEFT JOIN article_images img ON img.article_id = a.id AND img.is_cover = {$boolTrue}
+                    WHERE LOWER(a.status) = 'pending review' AND a.is_archived = {$boolFalse} AND a.deleted_at IS NULL
+                    ORDER BY a.updated_at DESC
+                    LIMIT 5
+                ) pending_submissions
+            ");
+
+            $formatFeedRow = static function ($row): array {
+                $anchorRaw = $row->published_at ?: ($row->updated_at ?: $row->created_at);
+                $anchorDate = $anchorRaw ? Carbon::parse($anchorRaw) : now();
+                $avatar = User::optimizeCloudinaryUrl($row->author_avatar_raw) ?: asset('images/member-placeholder.svg');
+                $cover = $row->cover_url_raw ? Article::optimizeCloudinaryUrl($row->cover_url_raw, 'w_800,c_limit,f_auto,q_auto') : '';
+                $v = (int) ($row->views ?? 0);
+                $l = (int) ($row->likes ?? 0);
+                $s = (int) ($row->shares ?? 0);
+                $f = (int) ($row->favorites ?? 0);
+
+                return [
+                    'id' => (int) $row->id,
+                    'title' => (string) $row->title,
+                    'slug' => (string) $row->slug,
+                    'category' => (string) ($row->category_name ?? 'General'),
+                    'category_id' => (int) ($row->category_id ?? 0),
+                    'excerpt' => (string) ($row->excerpt ?? ''),
+                    'content' => '',
+                    'status' => (string) ($row->status ?? 'Published'),
+                    'isFeatured' => (bool) ($row->is_featured ?? false),
+                    'isArchived' => (bool) ($row->is_archived ?? false),
+                    'date' => $anchorDate->format('M d, Y'),
+                    'rawDate' => $anchorDate->toIso8601String(),
+                    'views' => $v,
+                    'likes' => $l,
+                    'shares' => $s,
+                    'favorites' => $f,
+                    'engagementRate' => round((($l + $s + $f) / max($v, 1)) * 100, 2),
+                    'author' => (string) ($row->author_name ?? 'The Lens'),
+                    'authorRole' => (string) ($row->author_role ?? 'Member'),
+                    'authorAvatar' => $avatar,
+                    'image' => $cover,
+                    'hasCover' => (bool) $cover,
+                ];
+            };
+
+            $topArticles = collect($feedRows)
+                ->where('feed_group', 'top')
+                ->map($formatFeedRow)
+                ->values()
+                ->all();
+
+            $pendingSubmissions = collect($feedRows)
+                ->where('feed_group', 'pending')
+                ->map($formatFeedRow)
+                ->values()
+                ->all();
+
+            // Query 4: Latest 6 ActivityLog rows with user & role join
+            $activityRows = DB::select("
+                SELECT l.id, l.user_id, l.action, l.subject_type, l.subject_id, l.subject_name, l.created_at,
+                       u.full_name, u.profile_picture_url, r.role_name
+                FROM activity_logs l
+                LEFT JOIN users u ON u.id = l.user_id
+                LEFT JOIN roles r ON r.id = u.role_id
+                WHERE LOWER(l.action) NOT LIKE '%login%'
+                  AND LOWER(l.action) NOT LIKE '%logged in%'
+                  AND LOWER(l.action) NOT LIKE '%logout%'
+                  AND LOWER(l.action) NOT LIKE '%logged out%'
+                  AND LOWER(l.action) NOT LIKE '%profile%'
+                  AND LOWER(l.action) NOT LIKE '%password%'
+                ORDER BY l.created_at DESC
+                LIMIT 6
+            ");
+
+            $recentActivities = collect($activityRows)->map(function ($row) use ($nowPh) {
+                $subjectType = (string) ($row->subject_type ?: 'Article');
+                if (str_contains($subjectType, '\\')) {
+                    $subjectType = class_basename($subjectType);
+                }
+                $subjectName = (string) ($row->subject_name ?: ($row->subject_id ? "#{$row->subject_id}" : 'Record'));
+                $displayAction = (string) $row->action;
+                $createdAt = Carbon::parse($row->created_at ?? now())->setTimezone('Asia/Manila');
+                $isToday = $createdAt->isSameDay($nowPh);
+                $isYesterday = $createdAt->isSameDay($nowPh->copy()->subDay());
+                $dayGroup = $isToday ? 'Today' : ($isYesterday ? 'Yesterday' : $createdAt->format('M d, Y'));
+                $parts = ActivityLog::formatStatementParts($displayAction, $subjectType, $subjectName);
+                $roleName = (string) ($row->role_name ?? 'Member');
+                $fullName = (string) ($row->full_name ?? 'System');
+                $avatar = User::optimizeCloudinaryUrl($row->profile_picture_url) ?: asset('images/member-placeholder.svg');
+
+                return [
+                    'id' => (int) $row->id,
+                    'action' => $displayAction,
+                    'subject_type' => $subjectType,
+                    'subject_id' => $row->subject_id ? (int) $row->subject_id : null,
+                    'subject_name' => $subjectName,
+                    'subjectType' => $subjectType,
+                    'subjectName' => $parts['subject_name'],
+                    'causer' => $fullName,
+                    'causerRole' => $roleName,
+                    'causerAvatar' => $avatar,
+                    'created_at' => $createdAt->toIso8601String(),
+                    'isoDate' => $createdAt->toIso8601String(),
+                    'formattedDateTime' => $createdAt->format('M d, Y · g:i A') . ' PHT',
+                    'timeAgo' => $createdAt->diffForHumans(),
+                    'dayGroup' => $dayGroup,
+                    'statementBefore' => $parts['before_subject'],
+                    'statementAfter' => $parts['after_subject'],
+                    'statementSentence' => $parts['statement_sentence'],
+                    'user' => [
+                        'id' => (int) ($row->user_id ?? 0),
+                        'full_name' => $fullName,
+                        'avatar_url' => $avatar,
+                        'role' => [
+                            'role_name' => $roleName,
+                        ],
+                    ],
+                ];
+            })->values()->all();
+
+            return [
+                'overview' => [
+                    'published' => (int) ($agg->published ?? 0),
+                    'pending_submissions' => (int) ($agg->pending_submissions ?? 0),
+                    'drafts' => (int) ($agg->drafts ?? 0),
+                    'unpublished' => (int) ($agg->unpublished ?? 0),
+                    'archived' => (int) ($agg->archived ?? 0),
+                    'published_this_month' => (int) ($agg->published_this_month ?? 0),
+                    'transparency_docs' => (int) ($agg->transparency_docs ?? 0),
+                ],
+                'engagement' => [
+                    'views' => $viewsTotal,
+                    'likes' => $likesTotal,
+                    'shares' => $sharesTotal,
+                    'favorites' => $favoritesTotal,
+                    'engagement_rate' => $engagementRate,
+                    'current_month_views' => $curMonthViews,
+                    'previous_month_views' => $prevMonthViews,
+                    'current_month_interactions' => $curMonthInter,
+                    'previous_month_interactions' => $prevMonthInter,
+                    'views_delta_pct' => $pctDelta($curMonthViews, $prevMonthViews),
+                    'interactions_delta_pct' => $pctDelta($curMonthInter, $prevMonthInter),
+                ],
+                'category_breakdown' => $categoryBreakdown,
+                'monthly_trend' => $monthlyTrend,
+                'top_articles' => $topArticles,
+                'pending_submissions' => $pendingSubmissions,
+                'pendingSubmissions' => $pendingSubmissions,
+                'recentPublished' => $topArticles,
+                'recentActivities' => $recentActivities,
+                'metrics' => [
+                    'publishedArticles' => (int) ($agg->published ?? 0),
+                    'unpublishedArticles' => (int) ($agg->unpublished ?? 0),
+                    'archivedArticles' => (int) ($agg->archived ?? 0),
+                    'pendingStafferReviews' => (int) ($agg->pending_submissions ?? 0),
+                    'myDrafts' => (int) ($agg->drafts ?? 0),
+                    'totalViews' => $viewsTotal,
+                    'totalLikes' => $likesTotal,
+                    'totalShares' => $sharesTotal,
+                    'totalFavorites' => $favoritesTotal,
+                    'transparencyDocuments' => (int) ($agg->transparency_docs ?? 0),
+                    'engagementRate' => $engagementRate,
+                ],
+            ];
+        });
+
+        return response()->json(array_merge([
             'user' => (new AuthController())->formatUserData($user),
-            'metrics' => [
-                'publishedArticles' => (int) ($agg->published_count ?? 0),
-                'unpublishedArticles' => (int) ($agg->unpublished_count ?? 0),
-                'archivedArticles' => (int) ($agg->archived_count ?? 0),
-                'pendingStafferReviews' => (int) ($agg->pending_review_count ?? 0),
-                'myDrafts' => (int) ($agg->my_drafts_count ?? 0),
-                'totalViews' => (int) ($agg->total_views ?? 0),
-            ],
-            'pendingSubmissions' => $pendingSubmissions,
-            'recentPublished' => $recentPublished,
-            'recentActivities' => $recentActivities,
-        ]);
+        ], $payload));
     }
 
     public function writeArticle(Request $request): JsonResponse
     {
-        $categories = Cache::remember('all_categories', 86400, fn () => Category::all());
-        $users = Cache::remember('active_users_composer_list', 3600, function () {
-            return User::with('role:id,role_name')
-                ->where(function ($q) {
-                    $q->whereNull('account_status')
-                      ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
-                })
-                ->orderBy('full_name')
-                ->get(['id', 'full_name', 'student_number', 'role_id'])
-                ->map(fn (User $u) => [
-                    'id' => (int) $u->id,
-                    'name' => (string) $u->full_name,
-                    'role' => $u->role?->role_name ?? 'Member',
-                    'studentNumber' => (string) ($u->student_number ?? ''),
-                ])
-                ->values()
-                ->all();
+        $meta = Cache::remember('officer:write-article:meta', 600, function () {
+            $categories = Cache::remember('all_categories', 86400, fn () => Category::all());
+            $users = Cache::remember('active_users_composer_list', 3600, function () {
+                return User::with('role:id,role_name')
+                    ->where(function ($q) {
+                        $q->whereNull('account_status')
+                          ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
+                    })
+                    ->orderBy('full_name')
+                    ->get(['id', 'full_name', 'student_number', 'role_id'])
+                    ->map(fn (User $u) => [
+                        'id' => (int) $u->id,
+                        'name' => (string) $u->full_name,
+                        'role' => $u->role?->role_name ?? 'Member',
+                        'studentNumber' => (string) ($u->student_number ?? ''),
+                    ])
+                    ->values()
+                    ->all();
+            });
+
+            return [
+                'categories' => $categories,
+                'users' => $users,
+            ];
         });
 
-        $draftScope = function ($q) {
-            $uid = Auth::id();
+        $uid = (int) Auth::id();
+        $draftScope = function ($q) use ($uid) {
             $q->where('user_id', $uid)
               ->orWhere('created_by', $uid)
               ->orWhereHas('authors', fn ($a) => $a->where('users.id', $uid));
@@ -154,13 +427,22 @@ class OfficerController extends Controller
 
         $draftRelations = ['category', 'user.role', 'authors.role', 'approver:id,full_name', 'coverImage.uploader'];
 
-        $drafts = Article::with($draftRelations)
-            ->where($draftScope)
-            ->whereRaw('LOWER(status) = ?', ['draft'])
-            ->latest('updated_at')
-            ->get()
-            ->map(fn (Article $draft) => $this->formatArticleSummary($draft))
-            ->values();
+        $drafts = Article::rememberRegisteredCache(
+            'cache_registry:officer_write_drafts',
+            "officer:write-article:drafts:{$uid}",
+            120,
+            function () use ($draftRelations, $draftScope) {
+                return Article::with($draftRelations)
+                    ->select(self::LIST_COLUMNS)
+                    ->where($draftScope)
+                    ->whereRaw('LOWER(status) = ?', ['draft'])
+                    ->latest('updated_at')
+                    ->get()
+                    ->map(fn (Article $draft) => $this->formatArticleSummary($draft, false))
+                    ->values()
+                    ->all();
+            }
+        );
 
         $editingDraft = null;
         $draftId = $request->input('draft_id') ?? $request->input('id');
@@ -170,15 +452,27 @@ class OfficerController extends Controller
                 ->whereRaw('LOWER(status) = ?', ['draft'])
                 ->find($draftId);
             if ($draftModel) {
-                $editingDraft = $this->formatArticleSummary($draftModel);
+                $editingDraft = $this->formatArticleSummary($draftModel, true);
             }
         }
 
         return response()->json([
-            'categories' => $categories,
-            'users' => $users,
+            'categories' => $meta['categories'],
+            'users' => $meta['users'],
             'drafts' => $drafts,
             'editingDraft' => $editingDraft,
+        ]);
+    }
+
+    public function showArticle(int|string $id): JsonResponse
+    {
+        $article = Article::withTrashed()
+            ->with(['category', 'user.role', 'authors.role', 'approver:id,full_name', 'coverImage.uploader'])
+            ->findOrFail($id);
+
+        return response()->json([
+            'success' => true,
+            'article' => $this->formatArticleSummary($article, true),
         ]);
     }
 
@@ -347,6 +641,7 @@ class OfficerController extends Controller
         ];
 
         $activeRecords = Article::with($eagerManage)
+            ->select(self::LIST_COLUMNS)
             ->where(function ($q) {
                 $q->whereRaw("LOWER(TRIM(status)) IN ('published', 'unpublished', 'archived')")
                   ->orWhere('is_archived', true);
@@ -354,7 +649,7 @@ class OfficerController extends Controller
             ->latest('updated_at')
             ->get();
 
-        $formattedActive = $activeRecords->map(fn (Article $art) => $this->formatArticleSummary($art));
+        $formattedActive = $activeRecords->map(fn (Article $art) => $this->formatArticleSummary($art, false));
 
         $counts = [
             'published' => $formattedActive->where('tab', 'published')->count(),
@@ -477,6 +772,11 @@ class OfficerController extends Controller
             : !$article->is_featured;
 
         $this->setFeaturedHeadlineState($article, $shouldFeature);
+        ActivityLog::logAction(
+            Auth::id(),
+            $article->is_featured ? 'Pinned Homepage Top Headline' : 'Unpinned Homepage Top Headline',
+            $article
+        );
         Article::clearArticleCaches($article);
 
         return response()->json([
@@ -502,8 +802,11 @@ class OfficerController extends Controller
             }
         }
 
-        if (strtolower(trim((string) $article->status)) === 'published' && !$article->isEffectivelyArchived()) {
-            ActivityLog::logAction(Auth::id(), 'Edited Published Article', $article);
+        if (strtolower(trim((string) $article->status)) !== 'draft') {
+            $editAction = (strtolower(trim((string) $article->status)) === 'published' && !$article->isEffectivelyArchived())
+                ? 'Edited Published Article'
+                : 'Edited Article';
+            ActivityLog::logAction(Auth::id(), $editAction, $article);
         }
         Article::clearArticleCaches($article);
         $article->load(['category', 'user.role', 'authors:id,full_name', 'approver:id,full_name', 'coverImage.uploader']);
@@ -551,6 +854,7 @@ class OfficerController extends Controller
             'coverImage:id,article_id,file_url,is_cover,title,uploader_id',
             'coverImage.uploader:id,full_name',
         ])
+            ->select(self::LIST_COLUMNS)
             ->whereRaw('LOWER(status) = ?', ['pending review'])
             ->where('is_archived', false);
 
@@ -565,7 +869,7 @@ class OfficerController extends Controller
         }
 
         $submissions = $query->get()
-            ->map(fn (Article $art) => $this->formatArticleSummary($art))
+            ->map(fn (Article $art) => $this->formatArticleSummary($art, false))
             ->values();
 
         $categories = Cache::remember('all_categories', 86400, fn () => Category::all());
@@ -582,6 +886,7 @@ class OfficerController extends Controller
         $article = Article::whereRaw('LOWER(status) = ?', ['pending review'])->findOrFail($id);
         $this->applyArticleEdits($request, $article);
 
+        ActivityLog::logAction($request->user()?->id ?? Auth::id(), 'Edited Manuscript', $article);
         Article::clearArticleCaches($article);
         $article->load(['category', 'user.role', 'authors:id,full_name', 'approver:id,full_name', 'coverImage.uploader']);
 
@@ -633,6 +938,7 @@ class OfficerController extends Controller
         $article->is_archived = false;
         $article->remarks = $remarks !== '' ? $remarks : null;
         $article->save();
+        ActivityLog::logAction($request->user()?->id ?? Auth::id(), 'Returned for Revision', $article);
         Article::clearArticleCaches($article);
 
         return response()->json([
@@ -659,19 +965,57 @@ class OfficerController extends Controller
         ]);
     }
 
-    public function activityLogs(): JsonResponse
+    public function activityLogs(Request $request): JsonResponse
     {
-        $activities = ActivityLog::with([
-            'user:id,full_name,role_id,profile_picture_url',
-            'user.role:id,role_name',
-        ])
-            ->latest('created_at')
-            ->take(100)
-            ->get()
-            ->map->formatForTimeline()
-            ->values();
+        $page = max(1, (int) $request->query('page', 1));
+        $cacheKey = "officer:activity-logs:page:{$page}";
+
+        $activities = Article::rememberRegisteredCache('cache_registry:officer_activity_logs', $cacheKey, 120, function () use ($page) {
+            return ActivityLog::with([
+                'user:id,full_name,role_id,profile_picture_url',
+                'user.role:id,role_name',
+            ])
+                ->latest('created_at')
+                ->forPage($page, 100)
+                ->get()
+                ->map->formatForTimeline()
+                ->values()
+                ->all();
+        });
 
         return response()->json($activities);
+    }
+
+    public function sendPerformanceDigest(Request $request, PerformanceReportService $reportService): JsonResponse
+    {
+        $validated = $request->validate([
+            'period' => 'nullable|in:weekly,monthly,yearly',
+        ]);
+
+        $period = $validated['period'] ?? 'weekly';
+        $result = $reportService->sendDigest($period);
+
+        ActivityLog::logAction(
+            Auth::id(),
+            'Dispatched ' . $result['period_label'] . ' Performance Digest',
+            null,
+            null,
+            'Analytics Report',
+            $result['range_label']
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => sprintf(
+                '%s Performance Digest sent to %d executive/communications officer(s).',
+                $result['period_label'],
+                $result['recipients_count']
+            ),
+            'period' => $result['period'],
+            'recipients_count' => $result['recipients_count'],
+            'recipients' => $result['recipients'],
+            'report' => $result['report'],
+        ]);
     }
 
     public function profileSettings(): JsonResponse
@@ -1049,7 +1393,13 @@ class OfficerController extends Controller
     public function markFeedbackRead(int|string $id, FeedbackService $feedbackService): JsonResponse
     {
         $this->authorizeFeedbackViewer();
+        $wasUnread = !\App\Models\Feedback::whereKey((int) $id)->value('is_read');
         $feedback = $feedbackService->markAsRead((int) $id);
+
+        if ($wasUnread && Auth::id()) {
+            $label = trim((string) ($feedback->subject ?: ($feedback->name ?: 'Feedback Message')));
+            ActivityLog::logAction(Auth::id(), 'Viewed Feedback', $feedback, null, 'Feedback', $label);
+        }
 
         return response()->json([
             'success' => true,
@@ -1234,6 +1584,7 @@ class OfficerController extends Controller
             'views' => (int) ($article->views ?? 0),
             'likes' => (int) ($article->likes ?? 0),
             'shares' => (int) ($article->shares ?? 0),
+            'favorites' => (int) ($article->favorites ?? 0),
             'readTime' => max(1, (int) ceil(str_word_count(strip_tags($includeBody ? $rawBody : (string) ($article->excerpt ?? ''))) / 200)) . ' min read',
             'author' => $article->formatAuthorsByline(),
             'authorIds' => $resolvedAuthors->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
@@ -1275,6 +1626,8 @@ class OfficerController extends Controller
         Cache::forget('all_officers_list');
         Cache::forget('all_roles_list');
         Cache::forget('active_users_composer_list');
+        Cache::forget('officer:write-article:meta');
+        Cache::forget('officer:dashboard');
         Cache::forget('eic_active_members');
         Cache::forget('active_writers_count');
         Cache::forget('exec_active_members_count');

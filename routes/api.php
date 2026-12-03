@@ -51,11 +51,14 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     // Unified Officer Portal (all 18 Official Officer Positions)
     Route::prefix('officer')->middleware(['role:officer'])->group(function () {
         Route::get('dashboard', [OfficerController::class, 'dashboard']);
+        Route::post('reports/send-digest', [OfficerController::class, 'sendPerformanceDigest']);
         Route::get('write-article', [OfficerController::class, 'writeArticle']);
         Route::post('write-article', [OfficerController::class, 'storeArticle']);
+        Route::get('articles/{id}', [OfficerController::class, 'showArticle']);
         Route::delete('drafts/{id}', [OfficerController::class, 'destroyDraft']);
 
         Route::get('manage-articles', [OfficerController::class, 'manageArticles']);
+        Route::get('manage-articles/{id}', [OfficerController::class, 'showArticle']);
         Route::post('manage-articles/{id}/publish', [OfficerController::class, 'publishArticleRelease']);
         Route::post('manage-articles/{id}/unpublish', [OfficerController::class, 'unpublishArticleRelease']);
         Route::post('manage-articles/{id}/archive', [OfficerController::class, 'archiveArticle']);
@@ -65,6 +68,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
         Route::delete('manage-articles/{id}', [OfficerController::class, 'destroyArticle']);
 
         Route::get('staffer-submissions', [OfficerController::class, 'stafferSubmissions']);
+        Route::get('submissions', [OfficerController::class, 'stafferSubmissions']);
         Route::match(['put', 'post'], 'staffer-submissions/{id}', [OfficerController::class, 'updateStafferSubmission']);
         Route::post('staffer-submissions/{id}/publish', [OfficerController::class, 'approveAndPublishSubmission']);
         Route::post('staffer-submissions/{id}/draft', [OfficerController::class, 'returnSubmissionToDraft']);
@@ -118,6 +122,7 @@ Route::get('pages/public/category/{category_slug}', [PublicController::class, 'a
 Route::get('pages/public/article/{article_slug}', [PublicController::class, 'apiArticle'])->middleware('web');
 Route::post('pages/public/article/{id}/like', [PublicController::class, 'like'])->middleware('web');
 Route::post('pages/public/article/{id}/share', [PublicController::class, 'share'])->middleware('web');
+Route::post('pages/public/articles/{slug}/favorite', [PublicController::class, 'favorite'])->middleware('web');
 Route::get('pages/public/author/{author_id}', [PublicController::class, 'apiAuthor'])->middleware('web');
 Route::get('pages/public/officers', [PublicController::class, 'apiOfficers'])->middleware('web');
 Route::get('pages/public/members', [PublicController::class, 'apiMembers'])->middleware('web');
@@ -135,6 +140,7 @@ Route::prefix('public')->middleware('web')->group(function () {
     Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
     Route::post('article/{id}/like', [PublicController::class, 'like']);
     Route::post('article/{id}/share', [PublicController::class, 'share']);
+    Route::post('articles/{slug}/favorite', [PublicController::class, 'favorite']);
     Route::get('author/{author_id}', [PublicController::class, 'apiAuthor']);
     Route::get('officers', [PublicController::class, 'apiOfficers']);
     Route::get('members', [PublicController::class, 'apiMembers']);
