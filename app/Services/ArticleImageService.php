@@ -19,14 +19,20 @@ class ArticleImageService
 
     public function __construct(?ImageUploadService $imageUploadService = null)
     {
-        if ($imageUploadService !== null) {
-            $this->imageUploadService = $imageUploadService;
-        } else {
-            try {
-                $this->imageUploadService = app(ImageUploadService::class);
-            } catch (\Throwable $e) {
-                $this->imageUploadService = null;
-            }
+        $this->imageUploadService = $imageUploadService;
+    }
+
+    protected function resolveImageUploadService(): ?ImageUploadService
+    {
+        if ($this->imageUploadService !== null) {
+            return $this->imageUploadService;
+        }
+
+        try {
+            return app(ImageUploadService::class);
+        } catch (\Throwable $e) {
+            Log::warning('Cloudinary service unavailable, using local storage fallback: ' . $e->getMessage());
+            return null;
         }
     }
 
@@ -39,11 +45,12 @@ class ArticleImageService
     {
         $fileUrl = '';
         $publicId = null;
+        $uploadService = $this->resolveImageUploadService();
 
-        if ($this->imageUploadService !== null) {
+        if ($uploadService !== null) {
             try {
                 $folder = 'the-lens/' . Str::plural($imageType);
-                $uploadRes = $this->imageUploadService->uploadImage($fileOrData, $folder);
+                $uploadRes = $uploadService->uploadImage($fileOrData, $folder);
                 if (!empty($uploadRes['secure_url'])) {
                     $fileUrl = (string) $uploadRes['secure_url'];
                     $publicId = !empty($uploadRes['public_id']) ? (string) $uploadRes['public_id'] : null;
@@ -136,12 +143,13 @@ class ArticleImageService
      */
     public function permanentlyDeleteImage(ArticleImage $image): bool
     {
+        $uploadService = $this->resolveImageUploadService();
         if (
-            $this->imageUploadService !== null &&
+            $uploadService !== null &&
             (!empty($image->public_id) || str_contains((string) $image->file_url, 'res.cloudinary.com'))
         ) {
             try {
-                $this->imageUploadService->deleteImage($image->public_id, $image->file_url);
+                $uploadService->deleteImage($image->public_id, $image->file_url);
             } catch (\Throwable $e) {
                 Log::warning('Cloudinary permanent delete warning: ' . $e->getMessage());
             }

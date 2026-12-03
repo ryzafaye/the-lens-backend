@@ -10,7 +10,25 @@ use Illuminate\Support\Facades\Storage;
 
 class ProfileController extends Controller
 {
-    public function updateInfo(Request $request, ImageUploadService $imageUploadService)
+    protected function rejectForeignUserScope(Request $request, $user)
+    {
+        foreach (['user_id', 'target_user_id'] as $param) {
+            if ($request->filled($param) && (int) $request->input($param) !== (int) $user->id) {
+                return response()->json([
+                    'message' => 'You can only view or update your own profile.',
+                ], 403);
+            }
+        }
+
+        return null;
+    }
+
+    protected function resolveImageUploadService(): ImageUploadService
+    {
+        return app(ImageUploadService::class);
+    }
+
+    public function updateInfo(Request $request)
     {
         /** @var \App\Models\User $user */
         $user = Auth::user();
@@ -20,6 +38,9 @@ class ProfileController extends Controller
                 return response()->json(['message' => 'Unauthenticated.'], 401);
             }
             return redirect()->route('login');
+        }
+        if ($denied = $this->rejectForeignUserScope($request, $user)) {
+            return $denied;
         }
         $user->loadMissing('role');
 
@@ -63,6 +84,7 @@ class ProfileController extends Controller
 
         if ($request->hasFile('avatar')) {
             try {
+                $imageUploadService = $this->resolveImageUploadService();
                 $result = $imageUploadService->uploadAvatar($request->file('avatar'));
                 $user->profile_picture_url = $result['secure_url'];
                 $user->profile_picture_public_id = $result['public_id'];
@@ -83,7 +105,7 @@ class ProfileController extends Controller
         } elseif ($request->boolean('remove_avatar') || $request->input('remove_avatar') === '1') {
             // On Remove: delete existing image from Cloudinary, then set both URL and public_id to null
             if (!empty($oldPublicId) || !empty($oldUrl)) {
-                $imageUploadService->deleteImage($oldPublicId, $oldUrl);
+                $this->resolveImageUploadService()->deleteImage($oldPublicId, $oldUrl);
             }
             $user->profile_picture_url = null;
             $user->profile_picture_public_id = null;
@@ -126,16 +148,18 @@ class ProfileController extends Controller
      * uploads via ImageUploadService, saves URL to user, and returns JSON.
      *
      * @param Request $request
-     * @param ImageUploadService $imageUploadService
      * @return \Illuminate\Http\JsonResponse
      */
-    public function uploadAvatar(Request $request, ImageUploadService $imageUploadService)
+    public function uploadAvatar(Request $request)
     {
         /** @var \App\Models\User $user */
         $user = Auth::user();
 
         if (!$user) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+        if ($denied = $this->rejectForeignUserScope($request, $user)) {
+            return $denied;
         }
 
         // Support both 'image' and 'avatar' parameter names (default to 'image')
@@ -151,6 +175,7 @@ class ProfileController extends Controller
         $oldUrl = $user->profile_picture_url;
 
         try {
+            $imageUploadService = $this->resolveImageUploadService();
             $uploadResult = $imageUploadService->uploadAvatar($file);
 
             $user->profile_picture_url = $uploadResult['secure_url'];
@@ -195,10 +220,9 @@ class ProfileController extends Controller
      * Deletes existing Cloudinary asset and resets profile_picture_url and profile_picture_public_id.
      *
      * @param Request $request
-     * @param ImageUploadService $imageUploadService
      * @return \Illuminate\Http\JsonResponse
      */
-    public function removeAvatar(Request $request, ImageUploadService $imageUploadService)
+    public function removeAvatar(Request $request)
     {
         /** @var \App\Models\User $user */
         $user = Auth::user();
@@ -206,12 +230,15 @@ class ProfileController extends Controller
         if (!$user) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
+        if ($denied = $this->rejectForeignUserScope($request, $user)) {
+            return $denied;
+        }
 
         $oldPublicId = $user->profile_picture_public_id;
         $oldUrl = $user->profile_picture_url;
 
         if (!empty($oldPublicId) || !empty($oldUrl)) {
-            $imageUploadService->deleteImage($oldPublicId, $oldUrl);
+            $this->resolveImageUploadService()->deleteImage($oldPublicId, $oldUrl);
         }
 
         $user->profile_picture_url = null;
@@ -250,6 +277,9 @@ class ProfileController extends Controller
                 return response()->json(['message' => 'Unauthenticated.'], 401);
             }
             return redirect()->route('login');
+        }
+        if ($denied = $this->rejectForeignUserScope($request, $user)) {
+            return $denied;
         }
         $user->loadMissing('role');
 

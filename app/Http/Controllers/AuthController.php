@@ -228,7 +228,14 @@ class AuthController extends Controller
         }
 
         $defaultPortal = $this->resolvePortal($user);
-        $portal = $request->query('portal') ?: $defaultPortal;
+        $requestedPortal = strtolower(trim((string) $request->query('portal', '')));
+        if ($requestedPortal !== '' && $requestedPortal !== $defaultPortal) {
+            return response()->json([
+                'message' => 'You do not have permission to access this portal.',
+            ], 403);
+        }
+
+        $portal = $defaultPortal;
 
         try {
             $response = match ($portal) {
