@@ -119,8 +119,11 @@ class Article extends Model
             if (preg_match('/text-align\\s*:\\s*(center|right|justify|left)/i', $rawStyle, $match)) {
                 $kept[] = 'text-align: ' . strtolower($match[1]) . ';';
             }
-            if (preg_match('/(?:margin-left|padding-left)\\s*:\\s*([0-9.]+(?:px|em|rem|%))/i', $rawStyle, $match)) {
+            if (preg_match('/(?:margin-left|padding-left)\s*:\s*([0-9.]+(?:px|em|rem|%))/i', $rawStyle, $match)) {
                 $kept[] = 'margin-left: ' . strtolower($match[1]) . ';';
+            }
+            if (preg_match('/list-style-type\s*:\s*(disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman)/i', $rawStyle, $match)) {
+                $kept[] = 'list-style-type: ' . strtolower($match[1]) . ';';
             }
             return !empty($kept) ? 'style="' . implode(' ', $kept) . '"' : '';
         }, $text);
@@ -147,8 +150,9 @@ class Article extends Model
         $allowedTags = '<p><ul><ol><li><h2><h3><h4><blockquote><strong><b><em><i><u><s><strike><del><sub><sup><a><hr>';
         $text = strip_tags($text, $allowedTags);
 
-        // 9. Remove any empty tags that might have resulted
+        // 9. Remove any empty tags that might have resulted (preserving <li> with nested lists)
         $text = preg_replace('/<(?:p|h[1-6]|blockquote)[^>]*>\s*<\/(?:p|h[1-6]|blockquote)>/i', '', $text);
+        $text = preg_replace('/<li[^>]*>\s*<\/li>/i', '', $text);
 
         // 10. Clean empty paragraphs at edges
         $text = preg_replace('/^(?:\s*<p[^>]*>\s*<\/p>)+/i', '', $text);

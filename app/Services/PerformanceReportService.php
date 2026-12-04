@@ -34,43 +34,43 @@ class PerformanceReportService
 
         [$start, $prevStart, $periodLabel, $comparisonLabel] = match ($period) {
             'monthly' => [
-                $now->copy()->subDays(30),
-                $now->copy()->subDays(60),
+                $now->copy()->subMonthNoOverflow(),
+                $now->copy()->subMonthsNoOverflow(2),
                 'Monthly',
-                'prior 30 days',
+                'prior month',
             ],
             'yearly' => [
-                $now->copy()->subDays(365),
-                $now->copy()->subDays(730),
+                $now->copy()->subYearNoOverflow(),
+                $now->copy()->subYearsNoOverflow(2),
                 'Yearly',
-                'prior 365 days',
+                'prior year',
             ],
             default => [
-                $now->copy()->subDays(7),
-                $now->copy()->subDays(14),
+                $now->copy()->subWeek(),
+                $now->copy()->subWeeks(2),
                 'Weekly',
                 'prior 7 days',
             ],
         };
 
-        $startUtc = $start->copy()->timezone('UTC')->toDateTimeString();
-        $prevStartUtc = $prevStart->copy()->timezone('UTC')->toDateTimeString();
-        $nowUtc = $now->copy()->timezone('UTC')->toDateTimeString();
+        $appTimezone = (string) config('app.timezone', 'Asia/Manila');
+        $startUtc = $start->copy()->setTimezone($appTimezone)->toDateTimeString();
+        $prevStartUtc = $prevStart->copy()->setTimezone($appTimezone)->toDateTimeString();
+        $nowUtc = $now->copy()->setTimezone($appTimezone)->toDateTimeString();
 
-        // Query 1: Period comparison & queue aggregates (single lightweight query)
+        // Query 1: Period comparison & queue aggregates (Published only, non-archived)
         $agg = DB::selectOne("
             SELECT
-                COUNT(CASE WHEN LOWER(status) = 'published' AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN 1 END) AS cur_published,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN views ELSE 0 END), 0) AS cur_views,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN likes ELSE 0 END), 0) AS cur_likes,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN shares ELSE 0 END), 0) AS cur_shares,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN favorites ELSE 0 END), 0) AS cur_favorites,
-                COUNT(CASE WHEN LOWER(status) = 'published' AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN 1 END) AS prev_published,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS prev_views,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN likes ELSE 0 END), 0) AS prev_likes,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN shares ELSE 0 END), 0) AS prev_shares,
-                COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN favorites ELSE 0 END), 0) AS prev_favorites,
-                COUNT(CASE WHEN LOWER(status) = 'pending review' AND NOT is_archived AND deleted_at IS NULL THEN 1 END) AS pending_submissions
+                COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN 1 END) AS cur_published,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN views ELSE 0 END), 0) AS cur_views,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN likes ELSE 0 END), 0) AS cur_likes,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN shares ELSE 0 END), 0) AS cur_shares,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) <= ? THEN favorites ELSE 0 END), 0) AS cur_favorites,
+                COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN 1 END) AS prev_published,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS prev_views,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN likes ELSE 0 END), 0) AS prev_likes,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN shares ELSE 0 END), 0) AS prev_shares,
+                COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN favorites ELSE 0 END), 0) AS prev_favorites
             FROM articles
         ", [
             $startUtc, $nowUtc,
@@ -101,10 +101,11 @@ class PerformanceReportService
         $prevInteractions = $prevLikes + $prevShares + $prevFavorites;
         $prevEngagementRate = round(($prevInteractions / max($prevViews, 1)) * 100, 2);
 
-        // Query 2: Best category in the window (falls back to all-time published if window empty)
+        // Query 2: Best category in the window (Published only, non-archived; falls back to all-time published if window empty)
         $bestCategory = DB::table('articles as a')
             ->join('categories as c', 'c.id', '=', 'a.category_id')
-            ->whereRaw("LOWER(a.status) IN ('published', 'archived')")
+            ->whereRaw("LOWER(a.status) = 'published'")
+            ->where('a.is_archived', false)
             ->whereNull('a.deleted_at')
             ->whereRaw('COALESCE(a.published_at, a.created_at) >= ?', [$startUtc])
             ->groupBy('c.id', 'c.name')
@@ -115,7 +116,8 @@ class PerformanceReportService
         if (!$bestCategory) {
             $bestCategory = DB::table('articles as a')
                 ->join('categories as c', 'c.id', '=', 'a.category_id')
-                ->whereRaw("LOWER(a.status) IN ('published', 'archived')")
+                ->whereRaw("LOWER(a.status) = 'published'")
+                ->where('a.is_archived', false)
                 ->whereNull('a.deleted_at')
                 ->groupBy('c.id', 'c.name')
                 ->orderByDesc(DB::raw('COALESCE(SUM(a.views), 0)'))
@@ -123,51 +125,132 @@ class PerformanceReportService
                 ->first();
         }
 
-        // Query 3: Top 5 performing published articles (lightweight columns only)
-        $topArticles = DB::table('articles as a')
-            ->leftJoin('categories as c', 'c.id', '=', 'a.category_id')
-            ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
-            ->whereRaw("LOWER(a.status) IN ('published', 'archived')")
-            ->whereNull('a.deleted_at')
-            ->whereRaw('COALESCE(a.published_at, a.created_at) >= ?', [$startUtc])
+        $topArticlesQuery = static function (?string $minPublishedUtc) {
+            $q = DB::table('articles as a')
+                ->leftJoin('categories as c', 'c.id', '=', 'a.category_id')
+                ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
+                ->whereRaw("LOWER(a.status) = 'published'")
+                ->where('a.is_archived', false)
+                ->whereNull('a.deleted_at');
+            if ($minPublishedUtc !== null) {
+                $q->whereRaw('COALESCE(a.published_at, a.created_at) >= ?', [$minPublishedUtc]);
+            }
+
+            return $q;
+        };
+
+        $articleSelect = [
+            'a.id',
+            'a.title',
+            'a.slug',
+            'a.views',
+            'a.likes',
+            'a.shares',
+            'a.favorites',
+            'a.published_at',
+            'c.name AS category_name',
+            'u.full_name AS author_name',
+        ];
+
+        // Query 3: Top 5 performing published articles based on views (falls back to all-time if window empty)
+        $topArticles = $topArticlesQuery($startUtc)
             ->orderByDesc('a.views')
             ->orderByDesc('a.published_at')
             ->limit(5)
-            ->get([
-                'a.id',
-                'a.title',
-                'a.slug',
-                'a.views',
-                'a.likes',
-                'a.shares',
-                'a.favorites',
-                'a.published_at',
-                'c.name AS category_name',
-                'u.full_name AS author_name',
-            ]);
+            ->get($articleSelect);
 
         if ($topArticles->isEmpty()) {
-            $topArticles = DB::table('articles as a')
-                ->leftJoin('categories as c', 'c.id', '=', 'a.category_id')
-                ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
-                ->whereRaw("LOWER(a.status) IN ('published', 'archived')")
-                ->whereNull('a.deleted_at')
+            $topArticles = $topArticlesQuery(null)
                 ->orderByDesc('a.views')
                 ->orderByDesc('a.published_at')
                 ->limit(5)
-                ->get([
-                    'a.id',
-                    'a.title',
-                    'a.slug',
-                    'a.views',
-                    'a.likes',
-                    'a.shares',
-                    'a.favorites',
-                    'a.published_at',
-                    'c.name AS category_name',
-                    'u.full_name AS author_name',
-                ]);
+                ->get($articleSelect);
         }
+
+        // Query 4 & 5: 1 Most Liked and 1 Most Shared article (falls back to all-time if window empty)
+        $mostLikedArticle = $topArticlesQuery($startUtc)
+            ->orderByDesc('a.likes')
+            ->orderByDesc('a.views')
+            ->orderByDesc('a.published_at')
+            ->first($articleSelect);
+
+        if (!$mostLikedArticle) {
+            $mostLikedArticle = $topArticlesQuery(null)
+                ->orderByDesc('a.likes')
+                ->orderByDesc('a.views')
+                ->orderByDesc('a.published_at')
+                ->first($articleSelect);
+        }
+
+        $mostSharedArticle = $topArticlesQuery($startUtc)
+            ->orderByDesc('a.shares')
+            ->orderByDesc('a.views')
+            ->orderByDesc('a.published_at')
+            ->first($articleSelect);
+
+        if (!$mostSharedArticle) {
+            $mostSharedArticle = $topArticlesQuery(null)
+                ->orderByDesc('a.shares')
+                ->orderByDesc('a.views')
+                ->orderByDesc('a.published_at')
+                ->first($articleSelect);
+        }
+
+        // Query 6 & 7: Journalist leaderboards (published & non-archived, credits co-authors & primary user without double counting)
+        $fetchTopJournalists = static function (?string $minPublishedUtc, string $orderBy, int $limit): Collection {
+            $dateClause = $minPublishedUtc !== null ? 'AND COALESCE(a.published_at, a.created_at) >= ?' : '';
+            $bindings = $minPublishedUtc !== null ? [$minPublishedUtc] : [];
+
+            $rows = DB::select("
+                SELECT
+                    u.id AS user_id,
+                    u.full_name AS full_name,
+                    COALESCE(r.role_name, 'Member') AS role_name,
+                    COUNT(DISTINCT a.id) AS articles_count,
+                    COALESCE(SUM(a.views), 0) AS total_views,
+                    COALESCE(SUM(a.likes), 0) AS total_likes,
+                    COALESCE(SUM(a.shares), 0) AS total_shares,
+                    COALESCE(SUM(a.favorites), 0) AS total_favorites
+                FROM (
+                    SELECT article_id, user_id FROM article_authors
+                    UNION
+                    SELECT id AS article_id, user_id FROM articles WHERE user_id IS NOT NULL
+                ) au
+                INNER JOIN articles a ON a.id = au.article_id
+                INNER JOIN users u ON u.id = au.user_id
+                LEFT JOIN roles r ON r.id = u.role_id
+                WHERE LOWER(a.status) = 'published'
+                  AND NOT a.is_archived
+                  AND a.deleted_at IS NULL
+                  {$dateClause}
+                GROUP BY u.id, u.full_name, r.role_name
+                ORDER BY {$orderBy}
+                LIMIT {$limit}
+            ", $bindings);
+
+            return collect($rows);
+        };
+
+        $topJournalists = $fetchTopJournalists($startUtc, 'total_views DESC, articles_count DESC, u.full_name ASC', 5);
+        if ($topJournalists->isEmpty()) {
+            $topJournalists = $fetchTopJournalists(null, 'total_views DESC, articles_count DESC, u.full_name ASC', 5);
+        }
+
+        $topPublishedJournalist = $fetchTopJournalists($startUtc, 'articles_count DESC, total_views DESC, u.full_name ASC', 1)->first();
+        if (!$topPublishedJournalist) {
+            $topPublishedJournalist = $fetchTopJournalists(null, 'articles_count DESC, total_views DESC, u.full_name ASC', 1)->first();
+        }
+
+        $formatJournalist = static fn ($row): array => [
+            'id' => (int) $row->user_id,
+            'name' => (string) $row->full_name,
+            'role' => (string) ($row->role_name ?? 'Member'),
+            'articles_count' => (int) ($row->articles_count ?? 0),
+            'views' => (int) ($row->total_views ?? 0),
+            'likes' => (int) ($row->total_likes ?? 0),
+            'shares' => (int) ($row->total_shares ?? 0),
+            'favorites' => (int) ($row->total_favorites ?? 0),
+        ];
 
         $calcDelta = static function (int|float $current, int|float $previous): array {
             $diff = $current - $previous;
@@ -185,6 +268,24 @@ class PerformanceReportService
         };
 
         $frontendUrl = rtrim((string) config('app.frontend_url', env('FRONTEND_URL', config('app.url'))), '/');
+        $formatArticleHighlight = static function ($row) use ($frontendUrl): ?array {
+            if (!$row) {
+                return null;
+            }
+
+            return [
+                'id' => (int) $row->id,
+                'title' => (string) $row->title,
+                'slug' => (string) $row->slug,
+                'url' => $frontendUrl . '/article/' . $row->slug,
+                'category' => (string) ($row->category_name ?? 'General'),
+                'author' => (string) ($row->author_name ?? 'The Lens'),
+                'views' => (int) ($row->views ?? 0),
+                'likes' => (int) ($row->likes ?? 0),
+                'shares' => (int) ($row->shares ?? 0),
+                'favorites' => (int) ($row->favorites ?? 0),
+            ];
+        };
 
         return [
             'period' => $period,
@@ -200,7 +301,6 @@ class PerformanceReportService
                 'shares' => $curShares,
                 'favorites' => $curFavorites,
                 'engagement_rate' => $curEngagementRate,
-                'pending_submissions' => (int) ($agg->pending_submissions ?? 0),
             ],
             'previous' => [
                 'articles_published' => $prevPublished,
@@ -223,37 +323,21 @@ class PerformanceReportService
                 'article_count' => (int) $bestCategory->article_count,
                 'views' => (int) $bestCategory->total_views,
             ] : null,
-            'top_articles' => $topArticles->map(fn ($row) => [
-                'id' => (int) $row->id,
-                'title' => (string) $row->title,
-                'slug' => (string) $row->slug,
-                'url' => $frontendUrl . '/article/' . $row->slug,
-                'category' => (string) ($row->category_name ?? 'General'),
-                'author' => (string) ($row->author_name ?? 'The Lens'),
-                'views' => (int) ($row->views ?? 0),
-                'likes' => (int) ($row->likes ?? 0),
-                'shares' => (int) ($row->shares ?? 0),
-                'favorites' => (int) ($row->favorites ?? 0),
-            ])->values()->all(),
+            'top_published_journalist' => $topPublishedJournalist ? $formatJournalist($topPublishedJournalist) : null,
+            'most_liked_article' => $formatArticleHighlight($mostLikedArticle),
+            'most_shared_article' => $formatArticleHighlight($mostSharedArticle),
+            'top_articles' => $topArticles->map(fn ($row) => $formatArticleHighlight($row))->filter()->values()->all(),
+            'top_journalists' => $topJournalists->map($formatJournalist)->values()->all(),
         ];
     }
 
     /**
-     * Active executive & communications officers eligible for performance digests.
+     * Active President and Executive Vice President accounts eligible for performance digests.
      *
      * @return Collection<int, User>
      */
     public function resolveRecipients(): Collection
     {
-        $explicitRoles = [
-            'President',
-            'Executive Vice President',
-            'Vice President',
-            'Marketing & Promotions Committee',
-            'Media and Public Communications Head',
-            'Associate Media and Public Communications Head',
-        ];
-
         return User::with('role:id,role_name')
             ->whereNotNull('email')
             ->where('email', '!=', '')
@@ -261,11 +345,8 @@ class PerformanceReportService
                 $q->whereNull('account_status')
                   ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
             })
-            ->whereHas('role', function ($q) use ($explicitRoles) {
-                $q->whereIn('role_name', $explicitRoles)
-                  ->orWhereRaw("LOWER(role_name) LIKE '%president%'")
-                  ->orWhereRaw("LOWER(role_name) LIKE '%marketing%'")
-                  ->orWhereRaw("LOWER(role_name) LIKE '%communications%'");
+            ->whereHas('role', function ($q) {
+                $q->whereRaw("LOWER(TRIM(role_name)) IN ('president', 'executive vice president', 'vice president')");
             })
             ->get(['id', 'full_name', 'email', 'role_id', 'account_status'])
             ->filter(fn (User $u) => filter_var($u->email, FILTER_VALIDATE_EMAIL) !== false)

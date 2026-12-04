@@ -157,6 +157,16 @@ class ManageAccountsValidationTest extends TestCase
 
     public function test_add_officer_requires_valid_unique_email(): void
     {
+        $responseMissing = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
+            'student_number' => '2024-00059-BN-0',
+            'email' => '',
+            'full_name' => 'Missing Email Officer',
+            'role_id' => $this->writerRole->id,
+        ]);
+
+        $responseMissing->assertStatus(422);
+        $responseMissing->assertJsonValidationErrors(['email']);
+
         $responseInvalid = $this->actingAs($this->president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2024-00060-BN-0',
             'email' => 'not-an-email',

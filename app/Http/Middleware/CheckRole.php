@@ -63,6 +63,10 @@ class CheckRole
                 return $next($request);
             }
 
+            if ($rule === 'report_dispatcher' && RolePermissionService::canSendReports($user)) {
+                return $next($request);
+            }
+
             if ($userRole !== '' && strcasecmp($userRole, trim((string) $roleRule)) === 0) {
                 return $next($request);
             }

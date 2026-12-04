@@ -98,6 +98,7 @@ class AuthController extends Controller
             'avatar' => $avatar,
             'profile_picture_url' => $user->profile_picture_url,
             'profile_picture_public_id' => $user->profile_picture_public_id,
+            'recommend_password_change' => (bool) ($user->recommend_password_change ?? false),
         ];
     }
 

@@ -45,13 +45,16 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     // Shared Profile Settings (all authenticated active accounts)
     Route::post('profile/update-info', [ProfileController::class, 'updateInfo']);
     Route::post('profile/update-password', [ProfileController::class, 'updatePassword']);
+    Route::post('profile/dismiss-password-prompt', [ProfileController::class, 'dismissPasswordPrompt']);
     Route::post('profile/avatar', [ProfileController::class, 'uploadAvatar']);
     Route::delete('profile/avatar', [ProfileController::class, 'removeAvatar']);
 
     // Unified Officer Portal (all 18 Official Officer Positions)
     Route::prefix('officer')->middleware(['role:officer'])->group(function () {
         Route::get('dashboard', [OfficerController::class, 'dashboard']);
-        Route::post('reports/send-digest', [OfficerController::class, 'sendPerformanceDigest']);
+        Route::middleware(['role:report_dispatcher'])->group(function () {
+            Route::post('reports/send-digest', [OfficerController::class, 'sendPerformanceDigest']);
+        });
         Route::get('write-article', [OfficerController::class, 'writeArticle']);
         Route::post('write-article', [OfficerController::class, 'storeArticle']);
         Route::get('articles/{id}', [OfficerController::class, 'showArticle']);

@@ -416,4 +416,116 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $this->assertSame('Draft', $fresh->status);
         $this->assertSame('Please verify interview quotes in paragraph 2.', $fresh->remarks);
     }
+
+    public function test_numbered_and_bullet_lists_persist_from_staffer_to_officer_to_publish(): void
+    {
+        $officer = User::whereHas('role', fn ($q) => $q->where('role_name', 'Editor-in-Chief'))->firstOrFail();
+        $staffer = User::whereHas('role', fn ($q) => $q->where('role_name', 'Staffer'))->firstOrFail();
+
+        $bodyWithLists = '<p>Lead paragraph.</p><ul><li>Bullet alpha</li><li>Bullet beta</li></ul><ol><li>Numbered one</li><li>Numbered two</li></ol>';
+
+        // 1. Staffer saves draft, then submits for review
+        $draftResp = $this->actingAs($staffer)->post('/api/staffer/submit-article', [
+            'title' => 'List Preservation Pipeline Story',
+            'category_id' => $this->newsCategory->id,
+            'excerpt' => 'Testing list tags end to end.',
+            'content' => $bodyWithLists,
+            'status' => 'Draft',
+            'action' => 'draft',
+        ])->assertOk();
+
+        $articleId = $draftResp->json('article.id');
+        $this->assertStringContainsString('<ul><li>Bullet alpha</li><li>Bullet beta</li></ul>', (string) $draftResp->json('article.content'));
+        $this->assertStringContainsString('<ol><li>Numbered one</li><li>Numbered two</li></ol>', (string) $draftResp->json('article.content'));
+
+        $this->actingAs($staffer)->post('/api/staffer/submit-article', [
+            'article_id' => $articleId,
+            'title' => 'List Preservation Pipeline Story',
+            'category_id' => $this->newsCategory->id,
+            'excerpt' => 'Testing list tags end to end.',
+            'content' => $bodyWithLists,
+            'status' => 'Pending Review',
+            'action' => 'submit',
+        ])->assertStatus(201);
+
+        // 2. Officer edits the submission in review queue while preserving lists
+        $editedBody = '<p>Edited lead.</p><ul><li>Bullet alpha</li><li>Bullet gamma</li></ul><ol><li>Numbered one</li><li>Numbered two</li><li>Numbered three</li></ol>';
+        $this->actingAs($officer)
+            ->putJson("/api/officer/staffer-submissions/{$articleId}", [
+                'content' => $editedBody,
+            ])
+            ->assertOk();
+
+        // 3. Officer approves & publishes directly
+        $pubResp = $this->actingAs($officer)
+            ->postJson("/api/officer/staffer-submissions/{$articleId}/publish")
+            ->assertOk();
+
+        $slug = Article::findOrFail($articleId)->slug;
+
+        // 4. Public reader API returns the exact published <ul> and <ol> lists
+        $publicContent = (string) $this->getJson('/api/public/article/' . $slug)
+            ->assertOk()
+            ->json('props.article.content');
+
+        $this->assertStringContainsString('<ul><li>Bullet alpha</li><li>Bullet gamma</li></ul>', $publicContent);
+        $this->assertStringContainsString('<ol><li>Numbered one</li><li>Numbered two</li><li>Numbered three</li></ol>', $publicContent);
+    }
+
+    public function test_newly_added_account_receives_optional_password_change_prompt_until_dismissed_or_changed(): void
+    {
+        $president = User::whereHas('role', fn ($q) => $q->where('role_name', 'President'))->firstOrFail();
+        $stafferRole = Role::where('role_name', 'Staffer')->firstOrFail();
+
+        // 1. President creates a new Staffer account (uses default password 'thelenspupBN0')
+        $this->actingAs($president)->postJson('/api/officer/manage-accounts', [
+            'student_number' => '2026-00901-BN-0',
+            'email' => 'new.staffer1@pup.edu.ph',
+            'full_name' => 'New Staffer One',
+            'role_id' => $stafferRole->id,
+        ])->assertOk();
+
+        // First login flags optional password change recommendation
+        $this->postJson('/api/login', [
+            'student_number' => '2026-00901-BN-0',
+            'password' => 'thelenspupBN0',
+        ])
+            ->assertOk()
+            ->assertJsonPath('user.recommend_password_change', true);
+
+        // User chooses to keep default password for now (optional dismissal)
+        $this->postJson('/api/profile/dismiss-password-prompt')
+            ->assertOk()
+            ->assertJsonPath('user.recommend_password_change', false);
+
+        $this->getJson('/api/user')
+            ->assertOk()
+            ->assertJsonPath('user.recommend_password_change', false);
+
+        $this->postJson('/api/logout')->assertOk();
+
+        // 2. Second newly added officer chooses to update their password directly
+        $newsHeadRole = Role::where('role_name', 'News Head')->firstOrFail();
+        $this->actingAs($president)->postJson('/api/officer/manage-accounts', [
+            'student_number' => '2026-00902-BN-0',
+            'email' => 'new.officer2@pup.edu.ph',
+            'full_name' => 'New Officer Two',
+            'role_id' => $newsHeadRole->id,
+        ])->assertOk();
+
+        $this->postJson('/api/login', [
+            'student_number' => '2026-00902-BN-0',
+            'password' => 'thelenspupBN0',
+        ])
+            ->assertOk()
+            ->assertJsonPath('user.recommend_password_change', true);
+
+        $this->postJson('/api/profile/update-password', [
+            'current_password' => 'thelenspupBN0',
+            'new_password' => 'MyStrongPass1!',
+            'new_password_confirmation' => 'MyStrongPass1!',
+        ])
+            ->assertOk()
+            ->assertJsonPath('user.recommend_password_change', false);
+    }
 }

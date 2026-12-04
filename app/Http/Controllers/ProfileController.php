@@ -324,6 +324,7 @@ class ProfileController extends Controller
         }
 
         $user->password = Hash::make($request->new_password);
+        $user->recommend_password_change = false;
         $user->save();
         Auth::setUser($user);
         \App\Auth\CachedEloquentUserProvider::clearCache($user->id);
@@ -331,11 +332,36 @@ class ProfileController extends Controller
 
         if ($request->wantsJson()) {
             return response()->json([
-                'message' => 'Password updated successfully'
+                'message' => 'Password updated successfully',
+                'user' => (new AuthController())->formatUserData($user),
             ]);
         }
 
         return back()->with('success', 'Password updated successfully');
+    }
+
+    public function dismissPasswordPrompt(Request $request)
+    {
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+
+        if (!$user) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        if ($user->recommend_password_change) {
+            $user->recommend_password_change = false;
+            $user->save();
+        }
+
+        $user->loadMissing('role');
+        Auth::setUser($user);
+        \App\Auth\CachedEloquentUserProvider::clearCache($user->id);
+
+        return response()->json([
+            'success' => true,
+            'user' => (new AuthController())->formatUserData($user),
+        ]);
     }
 }
 

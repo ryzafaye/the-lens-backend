@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Mail\FeedbackNotificationMail;
 use App\Models\Feedback;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class FeedbackInboxTest extends TestCase
@@ -182,5 +184,97 @@ class FeedbackInboxTest extends TestCase
 
         $response = $this->actingAs($treasurer)->getJson('/api/officer/feedback-inbox');
         $response->assertStatus(403);
+    }
+
+    public function test_public_feedback_notifies_only_active_feedback_roles_via_email(): void
+    {
+        Mail::fake();
+
+        $presRole = Role::firstOrCreate(['role_name' => 'President']);
+        $evpRole = Role::firstOrCreate(['role_name' => 'Executive Vice President']);
+        $eicRole = Role::firstOrCreate(['role_name' => 'Editor-in-Chief']);
+        $aeicRole = Role::firstOrCreate(['role_name' => 'Associate Editor-in-Chief']);
+        $treasurerRole = Role::firstOrCreate(['role_name' => 'Treasurer']);
+        $stafferRole = Role::firstOrCreate(['role_name' => 'Staffer']);
+
+        $pres = User::create([
+            'role_id' => $presRole->id,
+            'full_name' => 'Pres User',
+            'student_number' => '2026-10001-BN-0',
+            'email' => 'pres.fb@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+        $evp = User::create([
+            'role_id' => $evpRole->id,
+            'full_name' => 'EVP User',
+            'student_number' => '2026-10002-BN-0',
+            'email' => 'evp.fb@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+        $eic = User::create([
+            'role_id' => $eicRole->id,
+            'full_name' => 'EIC User',
+            'student_number' => '2026-10003-BN-0',
+            'email' => 'eic.fb@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+        $aeic = User::create([
+            'role_id' => $aeicRole->id,
+            'full_name' => 'AEIC User',
+            'student_number' => '2026-10004-BN-0',
+            'email' => 'aeic.fb@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+        // Deactivated EIC should NOT receive email
+        User::create([
+            'role_id' => $eicRole->id,
+            'full_name' => 'Inactive EIC',
+            'student_number' => '2026-10005-BN-0',
+            'email' => 'inactive.eic@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'deactivated',
+        ]);
+        // Non-feedback officer and staffer should NOT receive email
+        User::create([
+            'role_id' => $treasurerRole->id,
+            'full_name' => 'Treasurer User',
+            'student_number' => '2026-10006-BN-0',
+            'email' => 'treasurer.fb@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+        User::create([
+            'role_id' => $stafferRole->id,
+            'full_name' => 'Staffer User',
+            'student_number' => '2026-10007-BN-0',
+            'email' => 'staffer.fb@thelens.test',
+            'password' => bcrypt('password123'),
+            'account_status' => 'active',
+        ]);
+
+        $this->postJson('/api/public/feedback', [
+            'name' => 'Juan Dela Cruz',
+            'email' => 'juan@example.com',
+            'subject' => 'News Tip on Enrollment',
+            'message' => 'Please investigate the new enrollment queue system.',
+        ])->assertStatus(200);
+
+        Mail::assertSent(FeedbackNotificationMail::class, 4);
+        Mail::assertSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo($pres->email));
+        Mail::assertSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo($evp->email));
+        Mail::assertSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo($eic->email));
+        Mail::assertSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo($aeic->email));
+        Mail::assertNotSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo('inactive.eic@thelens.test'));
+        Mail::assertNotSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo('treasurer.fb@thelens.test'));
+        Mail::assertNotSent(FeedbackNotificationMail::class, fn (FeedbackNotificationMail $m) => $m->hasTo('staffer.fb@thelens.test'));
+
+        $rendered = (new FeedbackNotificationMail(Feedback::latest('id')->firstOrFail(), $eic))->render();
+        $this->assertStringContainsString('News Tip on Enrollment', $rendered);
+        $this->assertStringContainsString('Juan Dela Cruz', $rendered);
+        $this->assertStringContainsString('/officer/feedback', $rendered);
     }
 }

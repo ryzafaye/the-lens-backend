@@ -79,6 +79,16 @@ class RolePermissionService
         'Associate Editor-in-Chief',
     ];
 
+    /**
+     * Roles allowed to view and dispatch performance reports.
+     *
+     * @var list<string>
+     */
+    public const REPORT_DISPATCH_ROLES = [
+        'President',
+        'Executive Vice President',
+    ];
+
     public static function resolveRoleName(?User $user): string
     {
         if (!$user) {
@@ -137,6 +147,11 @@ class RolePermissionService
         return self::hasRoleIn($user, self::FEEDBACK_ROLES);
     }
 
+    public static function canSendReports(?User $user): bool
+    {
+        return self::hasRoleIn($user, self::REPORT_DISPATCH_ROLES);
+    }
+
     /**
      * @param list<string> $allowedRoles
      */
@@ -174,6 +189,7 @@ class RolePermissionService
             'canManageAccounts' => $isOfficer && self::canManageAccounts($user),
             'canManageTransparency' => $isOfficer && self::canManageTransparency($user),
             'canViewFeedback' => $isOfficer && self::canViewFeedback($user),
+            'canSendReports' => $isOfficer && self::canSendReports($user),
             'canSubmitArticle' => $isStaffer,
         ];
     }

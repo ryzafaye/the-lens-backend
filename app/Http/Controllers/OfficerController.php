@@ -82,14 +82,14 @@ class OfficerController extends Controller
                         COUNT(*) FILTER (WHERE LOWER(status) = 'unpublished' AND NOT is_archived AND deleted_at IS NULL) AS unpublished,
                         COUNT(*) FILTER (WHERE (is_archived OR LOWER(status) = 'archived') AND deleted_at IS NULL) AS archived,
                         COUNT(*) FILTER (WHERE LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ?) AS published_this_month,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN views ELSE 0 END), 0) AS total_views,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN likes ELSE 0 END), 0) AS total_likes,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN shares ELSE 0 END), 0) AS total_shares,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN favorites ELSE 0 END), 0) AS total_favorites,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN views ELSE 0 END), 0) AS current_month_views,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN views ELSE 0 END), 0) AS total_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN likes ELSE 0 END), 0) AS total_likes,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN shares ELSE 0 END), 0) AS total_shares,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN favorites ELSE 0 END), 0) AS total_favorites,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN views ELSE 0 END), 0) AS current_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
                         (SELECT COUNT(*) FROM financial_records) AS transparency_docs,
                         (SELECT COUNT(*) FROM users WHERE account_status IS NULL OR LOWER(TRIM(account_status)) != 'deactivated') AS active_members
                     FROM articles
@@ -109,14 +109,14 @@ class OfficerController extends Controller
                         COUNT(CASE WHEN LOWER(status) = 'unpublished' AND NOT is_archived AND deleted_at IS NULL THEN 1 END) AS unpublished,
                         COUNT(CASE WHEN (is_archived OR LOWER(status) = 'archived') AND deleted_at IS NULL THEN 1 END) AS archived,
                         COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN 1 END) AS published_this_month,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN views ELSE 0 END), 0) AS total_views,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN likes ELSE 0 END), 0) AS total_likes,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN shares ELSE 0 END), 0) AS total_shares,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL THEN favorites ELSE 0 END), 0) AS total_favorites,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN views ELSE 0 END), 0) AS current_month_views,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
-                        COALESCE(SUM(CASE WHEN LOWER(status) IN ('published', 'archived') AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN views ELSE 0 END), 0) AS total_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN likes ELSE 0 END), 0) AS total_likes,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN shares ELSE 0 END), 0) AS total_shares,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL THEN favorites ELSE 0 END), 0) AS total_favorites,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN views ELSE 0 END), 0) AS current_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN views ELSE 0 END), 0) AS previous_month_views,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS current_month_interactions,
+                        COALESCE(SUM(CASE WHEN LOWER(status) = 'published' AND NOT is_archived AND deleted_at IS NULL AND COALESCE(published_at, created_at) >= ? AND COALESCE(published_at, created_at) < ? THEN (likes + shares + favorites) ELSE 0 END), 0) AS previous_month_interactions,
                         (SELECT COUNT(*) FROM financial_records) AS transparency_docs,
                         (SELECT COUNT(*) FROM users WHERE account_status IS NULL OR LOWER(TRIM(account_status)) != 'deactivated') AS active_members
                     FROM articles
@@ -148,7 +148,9 @@ class OfficerController extends Controller
                 return $cur > 0 ? 100.0 : 0.0;
             };
 
-            // Query 2: Single grouped query returning category_breakdown AND last 6 months monthly_trend
+            // Query 2: Single grouped query returning category_breakdown AND last 6 months monthly_trend (Published only, non-archived)
+            $boolTrue = $isPgsql ? 'TRUE' : '1';
+            $boolFalse = $isPgsql ? 'FALSE' : '0';
             $monthExpr = $isPgsql
                 ? "to_char(COALESCE(published_at, created_at) AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Manila', 'YYYY-MM')"
                 : "strftime('%Y-%m', COALESCE(published_at, created_at))";
@@ -156,12 +158,12 @@ class OfficerController extends Controller
             $groupedRows = DB::select("
                 SELECT 'cat' AS kind, c.id AS extra_id, c.name AS label, COALESCE(c.slug, '') AS key_slug, COUNT(a.id) AS article_count, COALESCE(SUM(a.views), 0) AS total_views
                 FROM categories c
-                LEFT JOIN articles a ON a.category_id = c.id AND LOWER(a.status) IN ('published', 'archived') AND a.deleted_at IS NULL AND COALESCE(a.published_at, a.created_at) >= ?
+                LEFT JOIN articles a ON a.category_id = c.id AND LOWER(a.status) = 'published' AND a.is_archived = {$boolFalse} AND a.deleted_at IS NULL AND COALESCE(a.published_at, a.created_at) >= ?
                 GROUP BY c.id, c.name, c.slug
                 UNION ALL
                 SELECT 'month' AS kind, 0 AS extra_id, {$monthExpr} AS label, {$monthExpr} AS key_slug, COUNT(id) AS article_count, COALESCE(SUM(views), 0) AS total_views
                 FROM articles
-                WHERE deleted_at IS NULL AND LOWER(status) IN ('published', 'archived') AND COALESCE(published_at, created_at) >= ?
+                WHERE deleted_at IS NULL AND LOWER(status) = 'published' AND is_archived = {$boolFalse} AND COALESCE(published_at, created_at) >= ?
                 GROUP BY {$monthExpr}
             ", [$sixMonthsStartUtc, $sixMonthsStartUtc]);
 
@@ -197,8 +199,6 @@ class OfficerController extends Controller
             }
 
             // Query 3: Top 5 performing published articles + Latest 5 Pending Review submissions (single query, zero content column)
-            $boolTrue = $isPgsql ? 'TRUE' : '1';
-            $boolFalse = $isPgsql ? 'FALSE' : '0';
             $feedRows = DB::select("
                 SELECT * FROM (
                     SELECT 'top' AS feed_group, a.id, a.title, a.slug, a.excerpt, a.category_id, COALESCE(c.name, 'General') AS category_name,
@@ -1031,7 +1031,7 @@ class OfficerController extends Controller
         return response()->json([
             'success' => true,
             'message' => sprintf(
-                '%s Performance Digest sent to %d executive/communications officer(s).',
+                '%s Performance Digest sent to %d executive officer(s) (President / Executive Vice President).',
                 $result['period_label'],
                 $result['recipients_count']
             ),
@@ -1142,6 +1142,7 @@ class OfficerController extends Controller
             'role_id' => $validated['role_id'],
             'password' => Hash::make('thelenspupBN0'),
             'account_status' => 'active',
+            'recommend_password_change' => true,
         ]);
 
         $account->load('role');

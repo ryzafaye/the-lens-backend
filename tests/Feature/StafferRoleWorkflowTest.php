@@ -479,7 +479,7 @@ class StafferRoleWorkflowTest extends TestCase
             'status' => 'Draft',
         ]);
 
-        $returnedWithoutRemarks = Article::create([
+        $returnedForRevision = Article::create([
             'user_id' => $this->staffer->id,
             'created_by' => $this->staffer->id,
             'category_id' => $this->category->id,
@@ -490,7 +490,9 @@ class StafferRoleWorkflowTest extends TestCase
         ]);
 
         $this->actingAs($this->officer)
-            ->postJson('/api/officer/staffer-submissions/' . $returnedWithoutRemarks->id . '/draft', [])
+            ->postJson('/api/officer/staffer-submissions/' . $returnedForRevision->id . '/draft', [
+                'remarks' => 'Please revise the lead paragraph.',
+            ])
             ->assertOk();
 
         $pending = Article::create([
@@ -532,12 +534,12 @@ class StafferRoleWorkflowTest extends TestCase
             ->assertJsonCount(4, 'submissions')
             ->assertJsonMissing(['id' => $foreign->id]);
 
-        // For Revision includes returnedWithoutRemarks and excludes pureDraft
+        // For Revision includes returnedForRevision and excludes pureDraft
         $this->actingAs($this->staffer)
             ->getJson('/api/staffer/my-submissions?status=revision')
             ->assertOk()
             ->assertJsonCount(1, 'submissions')
-            ->assertJsonFragment(['id' => $returnedWithoutRemarks->id, 'isForRevision' => true])
+            ->assertJsonFragment(['id' => $returnedForRevision->id, 'isForRevision' => true])
             ->assertJsonMissing(['id' => $pureDraft->id]);
 
         // Pending filter

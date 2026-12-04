@@ -8,6 +8,7 @@ use App\Models\Article;
 use App\Models\Category;
 use App\Models\Feedback;
 use App\Models\User;
+use App\Services\FeedbackService;
 use App\Services\PublicationOfficerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -1221,7 +1222,7 @@ class PublicController extends Controller
     /**
      * Handle Feedback form submission.
      */
-    public function submitFeedback(Request $request): JsonResponse|RedirectResponse
+    public function submitFeedback(Request $request, FeedbackService $feedbackService): JsonResponse|RedirectResponse
     {
         $validated = $request->validate([
             'name' => 'nullable|string|max:100',
@@ -1237,6 +1238,8 @@ class PublicController extends Controller
             'subject' => $validated['subject'] ?? 'General Feedback',
             'message' => $validated['message'],
         ]);
+
+        $feedbackService->notifyEligibleOfficers($feedback);
 
         if ($request->wantsJson() || $request->isJson() || $request->ajax() || $request->is('api/*')) {
             return response()->json([

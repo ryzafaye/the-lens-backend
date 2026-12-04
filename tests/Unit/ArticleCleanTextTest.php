@@ -108,4 +108,15 @@ class ArticleCleanTextTest extends TestCase
         $this->assertStringContainsString('Excerpt line 1', $article->excerpt);
         $this->assertStringContainsString('Excerpt line 2', $article->excerpt);
     }
+
+    public function test_ordered_and_unordered_lists_with_nesting_survive_clean_text(): void
+    {
+        $nestedLists = '<ol start="3" type="a"><li>First ordered item<ol><li>Sub-step A</li><li>Sub-step B</li></ol></li><li>Second ordered item</li><li><br></li></ol><ul><li>Bullet one<ul><li>Nested bullet</li></ul></li></ul>';
+        $cleaned = Article::cleanArticleBodyText($nestedLists);
+
+        $this->assertStringContainsString('<ol start="3" type="a">', $cleaned);
+        $this->assertStringContainsString('<li>First ordered item<ol><li>Sub-step A</li><li>Sub-step B</li></ol></li>', $cleaned);
+        $this->assertStringContainsString('<ul><li>Bullet one<ul><li>Nested bullet</li></ul></li></ul>', $cleaned);
+        $this->assertStringNotContainsString('<li></li>', $cleaned);
+    }
 }
