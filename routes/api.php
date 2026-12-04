@@ -123,6 +123,7 @@ Route::get('pages/public/archive', [PublicController::class, 'apiArchives'])->mi
 Route::get('pages/public/archives', [PublicController::class, 'apiArchives'])->middleware('web');
 Route::get('pages/public/category/{category_slug}', [PublicController::class, 'apiCategory'])->middleware('web');
 Route::get('pages/public/article/{article_slug}', [PublicController::class, 'apiArticle'])->middleware('web');
+Route::post('pages/public/articles/{slug}/view', [PublicController::class, 'recordView'])->middleware(['web', 'throttle:30,1']);
 Route::post('pages/public/article/{id}/like', [PublicController::class, 'like'])->middleware('web');
 Route::post('pages/public/article/{id}/share', [PublicController::class, 'share'])->middleware('web');
 Route::post('pages/public/articles/{slug}/favorite', [PublicController::class, 'favorite'])->middleware('web');
@@ -141,6 +142,7 @@ Route::prefix('public')->middleware('web')->group(function () {
     Route::get('archives', [PublicController::class, 'apiArchives']);
     Route::get('category/{category_slug}', [PublicController::class, 'apiCategory']);
     Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
+    Route::post('articles/{slug}/view', [PublicController::class, 'recordView'])->middleware('throttle:30,1');
     Route::post('article/{id}/like', [PublicController::class, 'like']);
     Route::post('article/{id}/share', [PublicController::class, 'share']);
     Route::post('articles/{slug}/favorite', [PublicController::class, 'favorite']);

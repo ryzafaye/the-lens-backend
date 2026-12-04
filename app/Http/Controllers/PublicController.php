@@ -620,11 +620,6 @@ class PublicController extends Controller
         $payload = Cache::get($cacheKey);
 
         if ($payload && isset($payload['props']['article']['id'])) {
-            $articleId = (int) $payload['props']['article']['id'];
-            DB::table('articles')->where('id', $articleId)->increment('views');
-            $payload['props']['article']['views'] = (int) ($payload['props']['article']['views'] ?? 0) + 1;
-            Cache::put($cacheKey, $payload, 300);
-
             return response()->json($payload);
         }
 
@@ -641,9 +636,6 @@ class PublicController extends Controller
         if (!$article) {
             return response()->json(['message' => 'Article not found'], 404);
         }
-
-        DB::table('articles')->where('id', $article->id)->increment('views');
-        $article->views = (int) ($article->views ?? 0) + 1;
 
         $relatedArticles = Article::with([
             'coverImage:id,article_id,file_url,is_cover',
@@ -1065,6 +1057,64 @@ class PublicController extends Controller
         return response()->json([
             'success' => true,
             'favorites' => $freshFavorites,
+        ]);
+    }
+
+    /**
+     * Record a deduplicated public article view (30-minute per-visitor cooldown, bot-filtered).
+     */
+    public function recordView(Request $request, string $slug): JsonResponse
+    {
+        $article = Article::where(function ($q) use ($slug) {
+            $q->where('slug', $slug);
+            if (is_numeric($slug)) {
+                $q->orWhere('id', (int) $slug);
+            }
+        })
+            ->publicReadable()
+            ->first();
+
+        if (!$article) {
+            return response()->json(['message' => 'Article not found'], 404);
+        }
+
+        $currentViews = (int) ($article->views ?? 0);
+        $userAgent = trim((string) $request->userAgent());
+
+        if (
+            $userAgent === ''
+            || preg_match('/bot|crawler|spider|slurp|facebookexternalhit|facebot|twitterbot|linkedinbot|slackbot|whatsapp|telegrambot|curl|wget|python-requests|postman/i', $userAgent)
+        ) {
+            return response()->json([
+                'views' => $currentViews,
+                'counted' => false,
+            ]);
+        }
+
+        $visitorId = trim((string) ($request->header('X-Visitor-Id') ?: $request->input('visitor_id', '')));
+        $visitorId = substr($visitorId, 0, 128);
+        $visitorHash = hash('sha256', (string) $request->ip() . '|' . substr((string) $request->userAgent(), 0, 255) . '|' . $visitorId);
+
+        $lockKey = "article_view:{$article->id}:{$visitorHash}";
+        $counted = Cache::add($lockKey, 1, now()->addMinutes(30));
+
+        if ($counted) {
+            DB::table('articles')->where('id', $article->id)->increment('views');
+            $currentViews = (int) DB::table('articles')->where('id', $article->id)->value('views');
+
+            foreach (array_unique([$slug, $article->slug, (string) $article->id]) as $keySuffix) {
+                $articleCacheKey = "public:article:{$keySuffix}";
+                $cachedPayload = Cache::get($articleCacheKey);
+                if (is_array($cachedPayload) && isset($cachedPayload['props']['article'])) {
+                    $cachedPayload['props']['article']['views'] = $currentViews;
+                    Cache::put($articleCacheKey, $cachedPayload, 300);
+                }
+            }
+        }
+
+        return response()->json([
+            'views' => $currentViews,
+            'counted' => $counted,
         ]);
     }
 
