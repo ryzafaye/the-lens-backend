@@ -125,7 +125,7 @@ class StafferRoleWorkflowTest extends TestCase
         $dashRes = $this->actingAs($this->staffer)->getJson('/api/staffer/dashboard');
         $dashRes->assertOk()
             ->assertJsonPath('user.full_name', $this->staffer->full_name)
-            ->assertJsonPath('metrics.drafts', 1)
+            ->assertJsonPath('metrics.drafts', 0)
             ->assertJsonPath('metrics.pendingReview', 1)
             ->assertJsonPath('metrics.published', 0)
             ->assertJsonFragment(['id' => $myDraft->id, 'title' => 'My Returned Draft'])
@@ -548,6 +548,35 @@ class StafferRoleWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'submissions')
             ->assertJsonFragment(['id' => $pending->id]);
+
+        // Drafts filter in Manage My Articles includes ONLY pure saved drafts (excludes returned-for-revision)
+        $this->actingAs($this->staffer)
+            ->getJson('/api/staffer/my-submissions?status=drafts')
+            ->assertOk()
+            ->assertJsonCount(1, 'submissions')
+            ->assertJsonFragment(['id' => $pureDraft->id])
+            ->assertJsonMissing(['id' => $returnedForRevision->id]);
+
+        // Submit Article Drafts tab includes ONLY pure saved drafts (excludes returned-for-revision)
+        $this->actingAs($this->staffer)
+            ->getJson('/api/staffer/submit-article')
+            ->assertOk()
+            ->assertJsonCount(1, 'drafts')
+            ->assertJsonPath('drafts.0.id', $pureDraft->id)
+            ->assertJsonMissing(['title' => 'Returned By Officer Article']);
+
+        // Staffer can still open the returned-for-revision article directly via draft_id to revise it
+        $this->actingAs($this->staffer)
+            ->getJson('/api/staffer/submit-article?draft_id=' . $returnedForRevision->id)
+            ->assertOk()
+            ->assertJsonPath('editingDraft.id', $returnedForRevision->id)
+            ->assertJsonPath('editingDraft.isForRevision', true);
+
+        // Staffer dashboard Drafts metric counts ONLY pure saved drafts
+        $this->actingAs($this->staffer)
+            ->getJson('/api/staffer/dashboard')
+            ->assertOk()
+            ->assertJsonPath('metrics.drafts', 1);
 
         // Published filter
         $this->actingAs($this->staffer)

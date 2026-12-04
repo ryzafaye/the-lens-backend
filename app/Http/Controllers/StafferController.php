@@ -63,10 +63,17 @@ class StafferController extends Controller
         $sixMonthsStartDb = $sixMonthsStartManila->copy()->setTimezone($appTimezone)->toDateTimeString();
 
         $agg = Article::where('user_id', $user->id)->selectRaw("
-            COUNT(CASE WHEN LOWER(status) = 'draft' OR LOWER(status) LIKE '%revision%' THEN 1 END) as draft_count,
             COUNT(CASE WHEN LOWER(status) = 'pending review' THEN 1 END) as pending_count,
             COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived THEN 1 END) as published_count
         ")->first();
+
+        $draftCandidates = Article::where('user_id', $user->id)
+            ->whereRaw("LOWER(status) = 'draft'")
+            ->get(['id', 'status', 'remarks']);
+        $dashboardRevisionIds = $this->resolveRevisionArticleIds($draftCandidates);
+        $pureDraftCount = $draftCandidates
+            ->reject(fn (Article $art) => isset($dashboardRevisionIds[(int) $art->id]))
+            ->count();
 
         $sixMonthRows = Article::where('user_id', $user->id)
             ->whereRaw("LOWER(status) IN ('published', 'archived')")
@@ -138,7 +145,7 @@ class StafferController extends Controller
         return response()->json([
             'user' => (new AuthController())->formatUserData($user),
             'metrics' => [
-                'drafts' => (int) ($agg->draft_count ?? 0),
+                'drafts' => $pureDraftCount,
                 'pendingReview' => (int) ($agg->pending_count ?? 0),
                 'published' => (int) ($agg->published_count ?? 0),
                 'totalViews' => $totalViewsSixMonths,
@@ -195,14 +202,15 @@ class StafferController extends Controller
         $draftRows = Article::with(['category', 'user', 'authors:id,full_name', 'coverImage.uploader'])
             ->select(self::LIST_COLUMNS)
             ->where('user_id', Auth::id())
-            ->whereRaw("LOWER(status) = 'draft' OR LOWER(status) LIKE '%revision%'")
+            ->whereRaw("LOWER(status) = 'draft'")
             ->latest('updated_at')
             ->get();
 
         $revisionIds = $this->resolveRevisionArticleIds($draftRows);
 
         $drafts = $draftRows
-            ->map(fn (Article $art) => $this->formatSubmission($art, false, isset($revisionIds[(int) $art->id])))
+            ->reject(fn (Article $art) => isset($revisionIds[(int) $art->id]))
+            ->map(fn (Article $art) => $this->formatSubmission($art, false, false))
             ->values();
 
         $editingDraft = null;
