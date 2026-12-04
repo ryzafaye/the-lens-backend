@@ -65,24 +65,18 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->publicActive()
-            ->latest('published_at');
+            ->orderByRaw('COALESCE(published_at, created_at) DESC')
+            ->orderByDesc('id');
 
             $featuredArticle = $this->resolveFeaturedArticle($baseQuery);
 
-            $latestArticles = (clone $baseQuery)
+            $latestAndMore = (clone $baseQuery)
                 ->when($featuredArticle, fn ($q) => $q->where('id', '!=', $featuredArticle->id))
-                ->take(5)
+                ->take(8)
                 ->get();
 
-            $excludeIds = array_filter(array_merge(
-                [$featuredArticle?->id],
-                $latestArticles->pluck('id')->all()
-            ));
-
-            $moreStories = (clone $baseQuery)
-                ->whereNotIn('id', $excludeIds)
-                ->take(3)
-                ->get();
+            $latestArticles = $latestAndMore->slice(0, 5)->values();
+            $moreStories = $latestAndMore->slice(5, 3)->values();
 
             $categoryIds = $categories->pluck('id')->all();
             $categoryArticles = [];
@@ -129,24 +123,18 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->publicActive()
-            ->latest('published_at');
+            ->orderByRaw('COALESCE(published_at, created_at) DESC')
+            ->orderByDesc('id');
 
             $featuredArticle = $this->resolveFeaturedArticle($baseQuery);
 
-            $latestArticles = (clone $baseQuery)
+            $latestAndMore = (clone $baseQuery)
                 ->when($featuredArticle, fn ($q) => $q->where('id', '!=', $featuredArticle->id))
-                ->take(5)
+                ->take(8)
                 ->get();
 
-            $excludeIds = array_filter(array_merge(
-                [$featuredArticle?->id],
-                $latestArticles->pluck('id')->all()
-            ));
-
-            $moreStories = (clone $baseQuery)
-                ->whereNotIn('id', $excludeIds)
-                ->take(3)
-                ->get();
+            $latestArticles = $latestAndMore->slice(0, 5)->values();
+            $moreStories = $latestAndMore->slice(5, 3)->values();
 
             $categoryIds = $categories->pluck('id')->all();
             $categoryArticles = [];
@@ -176,7 +164,7 @@ class PublicController extends Controller
                 $text = !empty($article->content) ? $article->content : ($article->excerpt ?? '');
                 $words = str_word_count(trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
                 $readMinutes = max(1, (int) ceil($words / 200));
-                $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+                $imageUrl = $article->cover_url ?: null;
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->formatAuthorsByline(null);
                 $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
@@ -235,7 +223,7 @@ class PublicController extends Controller
     {
         $words = str_word_count(trim(html_entity_decode(strip_tags($article->content ?? $article->excerpt ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
         $readMinutes = max(1, (int) ceil($words / 200));
-        $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+        $imageUrl = $article->cover_url ?: null;
         $categoryName = $article->category->name ?? null;
         $authorName = $article->formatAuthorsByline(null);
         $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
@@ -555,7 +543,7 @@ class PublicController extends Controller
             $shapeArticle = function (Article $article) {
                 $words = str_word_count(trim(html_entity_decode(strip_tags($article->content ?? $article->excerpt ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
                 $readMinutes = max(1, (int) ceil($words / 200));
-                $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+                $imageUrl = $article->cover_url ?: null;
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->formatAuthorsByline(null);
 
@@ -704,7 +692,7 @@ class PublicController extends Controller
                 'id' => $a->id,
                 'slug' => $a->slug,
                 'url' => '/article/' . $a->slug,
-                'imageUrl' => $a->cover_url ?: asset('images/maroon.jpg'),
+                'imageUrl' => $a->cover_url ?: null,
                 'title' => $a->title,
                 'category' => $a->category->name ?? 'The Lens',
                 'categorySlug' => $a->category->slug ?? 'news',
@@ -738,7 +726,7 @@ class PublicController extends Controller
                     'title' => $article->title,
                     'excerpt' => $article->excerpt,
                     'content' => $cleanContent,
-                    'coverUrl' => $article->cover_url ?: asset('images/maroon.jpg'),
+                    'coverUrl' => $article->cover_url ?: null,
                     'coverUploaderName' => $coverUploaderName,
                     'coverUploaderRole' => $article->coverImage?->uploader?->role?->role_name,
                     'coverImageTitle' => $article->coverImage?->title,
@@ -835,13 +823,14 @@ class PublicController extends Controller
                 'slug' => $a->slug,
                 'title' => $a->title,
                 'excerpt' => $a->excerpt,
-                'imageUrl' => $a->cover_url ?: asset('images/maroon.jpg'),
+                'imageUrl' => $a->cover_url ?: null,
                 'category' => $a->category->name ?? 'The Lens',
                 'categorySlug' => Str::slug($a->category->name ?? 'general'),
                 'publishedAt' => $a->published_at ? $a->published_at->format('M d, Y') : $a->created_at->format('M d, Y'),
                 'views' => $a->views,
                 'likes' => (int) ($a->likes ?? 0),
                 'shares' => $a->shares,
+                'favorites' => (int) ($a->favorites ?? 0),
                 'readMinutes' => $rm,
             ];
         };
