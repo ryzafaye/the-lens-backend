@@ -72,11 +72,11 @@ class PublicController extends Controller
 
             $latestAndMore = (clone $baseQuery)
                 ->when($featuredArticle, fn ($q) => $q->where('id', '!=', $featuredArticle->id))
-                ->take(8)
+                ->take(7)
                 ->get();
 
-            $latestArticles = $latestAndMore->slice(0, 5)->values();
-            $moreStories = $latestAndMore->slice(5, 3)->values();
+            $latestArticles = $latestAndMore->slice(0, 4)->values();
+            $moreStories = $latestAndMore->slice(4, 3)->values();
 
             $categoryIds = $categories->pluck('id')->all();
             $categoryArticles = [];
@@ -131,11 +131,11 @@ class PublicController extends Controller
 
             $latestAndMore = (clone $baseQuery)
                 ->when($featuredArticle, fn ($q) => $q->where('id', '!=', $featuredArticle->id))
-                ->take(8)
+                ->take(7)
                 ->get();
 
-            $latestArticles = $latestAndMore->slice(0, 5)->values();
-            $moreStories = $latestAndMore->slice(5, 3)->values();
+            $latestArticles = $latestAndMore->slice(0, 4)->values();
+            $moreStories = $latestAndMore->slice(4, 3)->values();
 
             $categoryIds = $categories->pluck('id')->all();
             $categoryArticles = [];
@@ -170,6 +170,10 @@ class PublicController extends Controller
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->formatAuthorsByline(null);
                 $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
+                $authors = $article->resolvedAuthors()->map(fn (User $u) => [
+                    'id' => (int) $u->id,
+                    'name' => (string) $u->full_name,
+                ])->values()->all();
 
                 return [
                     'id' => $article->id,
@@ -184,6 +188,7 @@ class PublicController extends Controller
                     'author' => $authorName,
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorUrl,
+                    'authors' => $authors,
                     'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
                     'shares' => (int) ($article->shares ?? 0),
@@ -229,6 +234,10 @@ class PublicController extends Controller
         $categoryName = $article->category->name ?? null;
         $authorName = $article->formatAuthorsByline(null);
         $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
+        $authors = $article->resolvedAuthors()->map(fn (User $u) => [
+            'id' => (int) $u->id,
+            'name' => (string) $u->full_name,
+        ])->values()->all();
 
         return [
             'id' => $article->id,
@@ -242,6 +251,7 @@ class PublicController extends Controller
             'author' => $authorName,
             'authorId' => $article->user_id,
             'authorUrl' => $authorUrl,
+            'authors' => $authors,
             'views' => (int) ($article->views ?? 0),
             'likes' => (int) ($article->likes ?? 0),
             'shares' => (int) ($article->shares ?? 0),
@@ -490,9 +500,10 @@ class PublicController extends Controller
                 ])
                 ->select(self::LIST_COLUMNS)
                 ->publicActive()
-                ->latest('published_at');
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id');
 
-                $articles = $articlesQuery->paginate(12)->withQueryString();
+                $articles = $articlesQuery->paginate(21)->withQueryString();
 
                 $currentCategory = [
                     'id' => null,
@@ -531,8 +542,9 @@ class PublicController extends Controller
                 ->select(self::LIST_COLUMNS)
                 ->where('category_id', $cat->id)
                 ->publicActive()
-                ->latest('published_at')
-                ->paginate(12)->withQueryString();
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id')
+                ->paginate(21)->withQueryString();
 
                 $currentCategory = [
                     'id' => $cat->id,
@@ -548,6 +560,10 @@ class PublicController extends Controller
                 $imageUrl = $article->cover_url ?: null;
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->formatAuthorsByline(null);
+                $authors = $article->resolvedAuthors()->map(fn (User $u) => [
+                    'id' => (int) $u->id,
+                    'name' => (string) $u->full_name,
+                ])->values()->all();
 
                 return [
                     'id' => $article->id,
@@ -561,6 +577,7 @@ class PublicController extends Controller
                     'author' => $authorName,
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorName ? ('/author/' . $article->user_id) : null,
+                    'authors' => $authors,
                     'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
                     'shares' => (int) ($article->shares ?? 0),
@@ -588,6 +605,8 @@ class PublicController extends Controller
                     'category' => $currentCategory,
                     'articles' => $articles->map($shapeArticle)->values()->all(),
                     'pagination' => $pagination->all(),
+                    'currentPage' => $articles->currentPage(),
+                    'lastPage' => $articles->lastPage(),
                     'total' => $articles->total(),
                 ],
                 'shared' => new \stdClass(),
@@ -702,6 +721,10 @@ class PublicController extends Controller
                 'excerpt' => $a->excerpt,
                 'author' => $a->formatAuthorsByline(null),
                 'authorId' => $a->user_id,
+                'authors' => $a->resolvedAuthors()->map(fn (User $u) => [
+                    'id' => (int) $u->id,
+                    'name' => (string) $u->full_name,
+                ])->values()->all(),
                 'views' => (int) ($a->views ?? 0),
                 'likes' => (int) ($a->likes ?? 0),
                 'shares' => (int) ($a->shares ?? 0),
