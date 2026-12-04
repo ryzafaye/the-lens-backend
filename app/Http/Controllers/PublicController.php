@@ -89,12 +89,13 @@ class PublicController extends Controller
                 ->select(self::LIST_COLUMNS)
                 ->whereIn('category_id', $categoryIds)
                 ->publicActive()
-                ->latest('published_at')
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id')
                 ->get()
                 ->groupBy('category_id');
 
                 foreach ($categories as $cat) {
-                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(3)->values();
+                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(6)->values();
                 }
             }
 
@@ -148,12 +149,13 @@ class PublicController extends Controller
                 ->select(self::LIST_COLUMNS)
                 ->whereIn('category_id', $categoryIds)
                 ->publicActive()
-                ->latest('published_at')
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id')
                 ->get()
                 ->groupBy('category_id');
 
                 foreach ($categories as $cat) {
-                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(3)->values();
+                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(6)->values();
                 }
             }
 
