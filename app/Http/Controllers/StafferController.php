@@ -63,10 +63,17 @@ class StafferController extends Controller
         $sixMonthsStartDb = $sixMonthsStartManila->copy()->setTimezone($appTimezone)->toDateTimeString();
 
         $agg = Article::where('user_id', $user->id)->selectRaw("
-            COUNT(CASE WHEN LOWER(status) = 'draft' OR LOWER(status) LIKE '%revision%' THEN 1 END) as draft_count,
             COUNT(CASE WHEN LOWER(status) = 'pending review' THEN 1 END) as pending_count,
             COUNT(CASE WHEN LOWER(status) = 'published' AND NOT is_archived THEN 1 END) as published_count
         ")->first();
+
+        $draftCandidates = Article::where('user_id', $user->id)
+            ->whereRaw("LOWER(status) = 'draft'")
+            ->get(['id', 'status', 'remarks']);
+        $dashboardRevisionIds = $this->resolveRevisionArticleIds($draftCandidates);
+        $pureDraftCount = $draftCandidates
+            ->reject(fn (Article $art) => isset($dashboardRevisionIds[(int) $art->id]))
+            ->count();
 
         $sixMonthRows = Article::where('user_id', $user->id)
             ->whereRaw("LOWER(status) IN ('published', 'archived')")
@@ -108,7 +115,7 @@ class StafferController extends Controller
             : $sixMonthsStartManila->format('M Y') . ' – ' . $nowManila->format('M Y');
 
         $recentRows = Article::with(['category:id,name', 'authors:id,full_name', 'coverImage:id,article_id,file_url,is_cover,title,uploader_id'])
-            ->select(self::LIST_COLUMNS)
+            ->select(array_merge(self::LIST_COLUMNS, ['content']))
             ->where('user_id', $user->id)
             ->latest('updated_at')
             ->take(5)
@@ -117,28 +124,26 @@ class StafferController extends Controller
         $revisionIds = $this->resolveRevisionArticleIds($recentRows);
 
         $recentSubmissions = $recentRows
-            ->map(fn (Article $art) => $this->formatSubmission($art, false, isset($revisionIds[(int) $art->id])))
+            ->map(fn (Article $art) => $this->formatSubmission($art, true, isset($revisionIds[(int) $art->id])))
             ->values();
 
         $mostViewedThisMonth = Article::with(['category:id,name', 'authors:id,full_name', 'coverImage:id,article_id,file_url,is_cover,title,uploader_id'])
-            ->select(self::LIST_COLUMNS)
+            ->select(array_merge(self::LIST_COLUMNS, ['content']))
             ->where('user_id', $user->id)
             ->whereRaw("LOWER(status) = 'published'")
             ->where('is_archived', false)
-            ->whereRaw('COALESCE(published_at, created_at) >= ?', [$curMonthStartDb])
-            ->whereRaw('COALESCE(published_at, created_at) <= ?', [$curMonthEndDb])
             ->orderByDesc('views')
             ->orderByDesc('published_at')
             ->orderByDesc('id')
             ->limit(5)
             ->get()
-            ->map(fn (Article $art) => $this->formatSubmission($art, false))
+            ->map(fn (Article $art) => $this->formatSubmission($art, true))
             ->values();
 
         return response()->json([
             'user' => (new AuthController())->formatUserData($user),
             'metrics' => [
-                'drafts' => (int) ($agg->draft_count ?? 0),
+                'drafts' => $pureDraftCount,
                 'pendingReview' => (int) ($agg->pending_count ?? 0),
                 'published' => (int) ($agg->published_count ?? 0),
                 'totalViews' => $totalViewsSixMonths,
@@ -195,14 +200,15 @@ class StafferController extends Controller
         $draftRows = Article::with(['category', 'user', 'authors:id,full_name', 'coverImage.uploader'])
             ->select(self::LIST_COLUMNS)
             ->where('user_id', Auth::id())
-            ->whereRaw("LOWER(status) = 'draft' OR LOWER(status) LIKE '%revision%'")
+            ->whereRaw("LOWER(status) = 'draft'")
             ->latest('updated_at')
             ->get();
 
         $revisionIds = $this->resolveRevisionArticleIds($draftRows);
 
         $drafts = $draftRows
-            ->map(fn (Article $art) => $this->formatSubmission($art, false, isset($revisionIds[(int) $art->id])))
+            ->reject(fn (Article $art) => isset($revisionIds[(int) $art->id]))
+            ->map(fn (Article $art) => $this->formatSubmission($art, false, false))
             ->values();
 
         $editingDraft = null;
@@ -247,6 +253,14 @@ class StafferController extends Controller
             return $denied;
         }
 
+        // Silent honeypot check
+        if (trim((string) $request->input('website', '')) !== '') {
+            return response()->json([
+                'success' => true,
+                'message' => 'Article submitted and is now Pending Review.',
+            ]);
+        }
+
         // Staffers are never allowed to direct-publish articles.
         $requestedStatus = strtolower(trim((string) $request->input('status', '')));
         $requestedAction = strtolower(trim((string) $request->input('action', '')));
@@ -275,7 +289,7 @@ class StafferController extends Controller
             'article_id' => 'nullable|integer',
             'excerpt' => $isDraft ? 'nullable|string|max:255' : 'required|string|max:255',
             'content' => $isDraft ? 'nullable|string' : 'required|string',
-            'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp,gif|max:10240',
+            'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:10240',
             'cover_title' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
             'remove_cover' => 'nullable|boolean',

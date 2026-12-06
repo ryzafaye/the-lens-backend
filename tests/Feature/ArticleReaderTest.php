@@ -15,7 +15,7 @@ class ArticleReaderTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_article_api_returns_article_details_and_increments_views(): void
+    public function test_article_api_returns_article_details_without_incrementing_views(): void
     {
         $role = Role::create([
             'role_name' => 'Writer',
@@ -57,7 +57,7 @@ class ArticleReaderTest extends TestCase
         $response->assertJsonPath('props.article.author.name', 'Sofia M. Alcaraz');
         $this->assertStringContainsString('May tanong ako sa inyo', $response->json('props.article.content'));
 
-        $this->assertEquals(15, $article->fresh()->views);
+        $this->assertEquals(14, $article->fresh()->views);
     }
 
     public function test_public_article_api_preserves_styled_paragraph_tags_without_escaping(): void

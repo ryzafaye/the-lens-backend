@@ -85,14 +85,102 @@ class PublicApiTest extends TestCase
             ->assertJsonPath('props.currentCategory.slug', 'latest');
     }
 
-    public function test_public_article_api_returns_article_and_increments_views(): void
+    public function test_public_article_api_returns_article_without_incrementing_views(): void
     {
         $initialViews = $this->article->views;
         $response = $this->getJson('/api/public/article/' . $this->article->slug);
         $response->assertOk()
-            ->assertJsonPath('props.article.title', 'Campus Wins National Debate Cup');
+            ->assertJsonPath('props.article.title', 'Campus Wins National Debate Cup')
+            ->assertJsonPath('props.article.views', $initialViews);
 
-        $this->assertEquals($initialViews + 1, $this->article->fresh()->views);
+        $this->assertEquals($initialViews, $this->article->fresh()->views);
+    }
+
+    public function test_public_article_view_endpoint_deduplicates_within_30_minutes_and_filters_bots(): void
+    {
+        $initialViews = (int) $this->article->views;
+        $originalUpdatedAt = $this->article->updated_at?->toDateTimeString();
+        $browserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36';
+
+        // Prime article GET cache first so we verify cache update on view increment.
+        $this->getJson('/api/public/article/' . $this->article->slug)->assertOk();
+
+        // Empty User-Agent is ignored without incrementing.
+        $this->withHeaders(['User-Agent' => ''])
+            ->postJson('/api/public/articles/' . $this->article->slug . '/view')
+            ->assertOk()
+            ->assertJson([
+                'views' => $initialViews,
+                'counted' => false,
+            ]);
+
+        // Common crawler / link preview / CLI user-agents are ignored.
+        foreach (['facebookexternalhit/1.1', 'Googlebot/2.1', 'curl/8.4.0', 'PostmanRuntime/7.39.0'] as $botUa) {
+            $this->withHeaders(['User-Agent' => $botUa])
+                ->postJson('/api/public/articles/' . $this->article->slug . '/view')
+                ->assertOk()
+                ->assertJson([
+                    'views' => $initialViews,
+                    'counted' => false,
+                ]);
+        }
+
+        // First real reader visit increments views and updates cached article payload.
+        $this->withHeaders([
+            'User-Agent' => $browserUa,
+            'X-Visitor-Id' => 'visitor-uuid-1',
+        ])
+            ->postJson('/api/public/articles/' . $this->article->slug . '/view')
+            ->assertOk()
+            ->assertJson([
+                'views' => $initialViews + 1,
+                'counted' => true,
+            ]);
+
+        $this->assertEquals($initialViews + 1, (int) $this->article->fresh()->views);
+        $this->assertEquals($originalUpdatedAt, $this->article->fresh()->updated_at?->toDateTimeString());
+
+        // Cached GET reflects updated view count without incrementing again.
+        $this->getJson('/api/public/article/' . $this->article->slug)
+            ->assertOk()
+            ->assertJsonPath('props.article.views', $initialViews + 1);
+
+        // Repeat visit from same visitor within 30 minutes is deduplicated.
+        $this->withHeaders([
+            'User-Agent' => $browserUa,
+            'X-Visitor-Id' => 'visitor-uuid-1',
+        ])
+            ->postJson('/api/public/articles/' . $this->article->slug . '/view')
+            ->assertOk()
+            ->assertJson([
+                'views' => $initialViews + 1,
+                'counted' => false,
+            ]);
+
+        // Distinct visitor counts as a new view.
+        $this->withHeaders([
+            'User-Agent' => $browserUa,
+            'X-Visitor-Id' => 'visitor-uuid-2',
+        ])
+            ->postJson('/api/public/articles/' . $this->article->slug . '/view')
+            ->assertOk()
+            ->assertJson([
+                'views' => $initialViews + 2,
+                'counted' => true,
+            ]);
+
+        // After 30-minute cooldown expires, visitor-uuid-1 can be counted again.
+        $this->travel(31)->minutes();
+        $this->withHeaders([
+            'User-Agent' => $browserUa,
+            'X-Visitor-Id' => 'visitor-uuid-1',
+        ])
+            ->postJson('/api/public/articles/' . $this->article->slug . '/view')
+            ->assertOk()
+            ->assertJson([
+                'views' => $initialViews + 3,
+                'counted' => true,
+            ]);
     }
 
     public function test_public_article_share_increments_shares(): void

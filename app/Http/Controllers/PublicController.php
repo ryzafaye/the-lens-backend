@@ -65,24 +65,18 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->publicActive()
-            ->latest('published_at');
+            ->orderByRaw('COALESCE(published_at, created_at) DESC')
+            ->orderByDesc('id');
 
             $featuredArticle = $this->resolveFeaturedArticle($baseQuery);
 
-            $latestArticles = (clone $baseQuery)
+            $latestAndMore = (clone $baseQuery)
                 ->when($featuredArticle, fn ($q) => $q->where('id', '!=', $featuredArticle->id))
-                ->take(5)
+                ->take(7)
                 ->get();
 
-            $excludeIds = array_filter(array_merge(
-                [$featuredArticle?->id],
-                $latestArticles->pluck('id')->all()
-            ));
-
-            $moreStories = (clone $baseQuery)
-                ->whereNotIn('id', $excludeIds)
-                ->take(3)
-                ->get();
+            $latestArticles = $latestAndMore->slice(0, 4)->values();
+            $moreStories = $latestAndMore->slice(4, 3)->values();
 
             $categoryIds = $categories->pluck('id')->all();
             $categoryArticles = [];
@@ -95,12 +89,13 @@ class PublicController extends Controller
                 ->select(self::LIST_COLUMNS)
                 ->whereIn('category_id', $categoryIds)
                 ->publicActive()
-                ->latest('published_at')
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id')
                 ->get()
                 ->groupBy('category_id');
 
                 foreach ($categories as $cat) {
-                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(3)->values();
+                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(6)->values();
                 }
             }
 
@@ -129,24 +124,18 @@ class PublicController extends Controller
             ])
             ->select(self::LIST_COLUMNS)
             ->publicActive()
-            ->latest('published_at');
+            ->orderByRaw('COALESCE(published_at, created_at) DESC')
+            ->orderByDesc('id');
 
             $featuredArticle = $this->resolveFeaturedArticle($baseQuery);
 
-            $latestArticles = (clone $baseQuery)
+            $latestAndMore = (clone $baseQuery)
                 ->when($featuredArticle, fn ($q) => $q->where('id', '!=', $featuredArticle->id))
-                ->take(5)
+                ->take(7)
                 ->get();
 
-            $excludeIds = array_filter(array_merge(
-                [$featuredArticle?->id],
-                $latestArticles->pluck('id')->all()
-            ));
-
-            $moreStories = (clone $baseQuery)
-                ->whereNotIn('id', $excludeIds)
-                ->take(3)
-                ->get();
+            $latestArticles = $latestAndMore->slice(0, 4)->values();
+            $moreStories = $latestAndMore->slice(4, 3)->values();
 
             $categoryIds = $categories->pluck('id')->all();
             $categoryArticles = [];
@@ -160,12 +149,13 @@ class PublicController extends Controller
                 ->select(self::LIST_COLUMNS)
                 ->whereIn('category_id', $categoryIds)
                 ->publicActive()
-                ->latest('published_at')
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id')
                 ->get()
                 ->groupBy('category_id');
 
                 foreach ($categories as $cat) {
-                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(3)->values();
+                    $categoryArticles[$cat->id] = ($allArticles->get($cat->id) ?? collect())->take(6)->values();
                 }
             }
 
@@ -176,10 +166,14 @@ class PublicController extends Controller
                 $text = !empty($article->content) ? $article->content : ($article->excerpt ?? '');
                 $words = str_word_count(trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
                 $readMinutes = max(1, (int) ceil($words / 200));
-                $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+                $imageUrl = $article->cover_url ?: null;
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->formatAuthorsByline(null);
                 $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
+                $authors = $article->resolvedAuthors()->map(fn (User $u) => [
+                    'id' => (int) $u->id,
+                    'name' => (string) $u->full_name,
+                ])->values()->all();
 
                 return [
                     'id' => $article->id,
@@ -194,6 +188,7 @@ class PublicController extends Controller
                     'author' => $authorName,
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorUrl,
+                    'authors' => $authors,
                     'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
                     'shares' => (int) ($article->shares ?? 0),
@@ -235,10 +230,14 @@ class PublicController extends Controller
     {
         $words = str_word_count(trim(html_entity_decode(strip_tags($article->content ?? $article->excerpt ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
         $readMinutes = max(1, (int) ceil($words / 200));
-        $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+        $imageUrl = $article->cover_url ?: null;
         $categoryName = $article->category->name ?? null;
         $authorName = $article->formatAuthorsByline(null);
         $authorUrl = $authorName ? ('/author/' . $article->user_id) : null;
+        $authors = $article->resolvedAuthors()->map(fn (User $u) => [
+            'id' => (int) $u->id,
+            'name' => (string) $u->full_name,
+        ])->values()->all();
 
         return [
             'id' => $article->id,
@@ -252,6 +251,7 @@ class PublicController extends Controller
             'author' => $authorName,
             'authorId' => $article->user_id,
             'authorUrl' => $authorUrl,
+            'authors' => $authors,
             'views' => (int) ($article->views ?? 0),
             'likes' => (int) ($article->likes ?? 0),
             'shares' => (int) ($article->shares ?? 0),
@@ -500,9 +500,10 @@ class PublicController extends Controller
                 ])
                 ->select(self::LIST_COLUMNS)
                 ->publicActive()
-                ->latest('published_at');
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id');
 
-                $articles = $articlesQuery->paginate(12)->withQueryString();
+                $articles = $articlesQuery->paginate(21)->withQueryString();
 
                 $currentCategory = [
                     'id' => null,
@@ -541,8 +542,9 @@ class PublicController extends Controller
                 ->select(self::LIST_COLUMNS)
                 ->where('category_id', $cat->id)
                 ->publicActive()
-                ->latest('published_at')
-                ->paginate(12)->withQueryString();
+                ->orderByRaw('COALESCE(published_at, created_at) DESC')
+                ->orderByDesc('id')
+                ->paginate(21)->withQueryString();
 
                 $currentCategory = [
                     'id' => $cat->id,
@@ -555,9 +557,13 @@ class PublicController extends Controller
             $shapeArticle = function (Article $article) {
                 $words = str_word_count(trim(html_entity_decode(strip_tags($article->content ?? $article->excerpt ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
                 $readMinutes = max(1, (int) ceil($words / 200));
-                $imageUrl = $article->cover_url ?: asset('images/maroon.jpg');
+                $imageUrl = $article->cover_url ?: null;
                 $categoryName = $article->category->name ?? null;
                 $authorName = $article->formatAuthorsByline(null);
+                $authors = $article->resolvedAuthors()->map(fn (User $u) => [
+                    'id' => (int) $u->id,
+                    'name' => (string) $u->full_name,
+                ])->values()->all();
 
                 return [
                     'id' => $article->id,
@@ -571,6 +577,7 @@ class PublicController extends Controller
                     'author' => $authorName,
                     'authorId' => $article->user_id,
                     'authorUrl' => $authorName ? ('/author/' . $article->user_id) : null,
+                    'authors' => $authors,
                     'views' => (int) ($article->views ?? 0),
                     'likes' => (int) ($article->likes ?? 0),
                     'shares' => (int) ($article->shares ?? 0),
@@ -598,6 +605,8 @@ class PublicController extends Controller
                     'category' => $currentCategory,
                     'articles' => $articles->map($shapeArticle)->values()->all(),
                     'pagination' => $pagination->all(),
+                    'currentPage' => $articles->currentPage(),
+                    'lastPage' => $articles->lastPage(),
                     'total' => $articles->total(),
                 ],
                 'shared' => new \stdClass(),
@@ -620,11 +629,6 @@ class PublicController extends Controller
         $payload = Cache::get($cacheKey);
 
         if ($payload && isset($payload['props']['article']['id'])) {
-            $articleId = (int) $payload['props']['article']['id'];
-            DB::table('articles')->where('id', $articleId)->increment('views');
-            $payload['props']['article']['views'] = (int) ($payload['props']['article']['views'] ?? 0) + 1;
-            Cache::put($cacheKey, $payload, 300);
-
             return response()->json($payload);
         }
 
@@ -641,9 +645,6 @@ class PublicController extends Controller
         if (!$article) {
             return response()->json(['message' => 'Article not found'], 404);
         }
-
-        DB::table('articles')->where('id', $article->id)->increment('views');
-        $article->views = (int) ($article->views ?? 0) + 1;
 
         $relatedArticles = Article::with([
             'coverImage:id,article_id,file_url,is_cover',
@@ -712,7 +713,7 @@ class PublicController extends Controller
                 'id' => $a->id,
                 'slug' => $a->slug,
                 'url' => '/article/' . $a->slug,
-                'imageUrl' => $a->cover_url ?: asset('images/maroon.jpg'),
+                'imageUrl' => $a->cover_url ?: null,
                 'title' => $a->title,
                 'category' => $a->category->name ?? 'The Lens',
                 'categorySlug' => $a->category->slug ?? 'news',
@@ -720,6 +721,10 @@ class PublicController extends Controller
                 'excerpt' => $a->excerpt,
                 'author' => $a->formatAuthorsByline(null),
                 'authorId' => $a->user_id,
+                'authors' => $a->resolvedAuthors()->map(fn (User $u) => [
+                    'id' => (int) $u->id,
+                    'name' => (string) $u->full_name,
+                ])->values()->all(),
                 'views' => (int) ($a->views ?? 0),
                 'likes' => (int) ($a->likes ?? 0),
                 'shares' => (int) ($a->shares ?? 0),
@@ -746,7 +751,7 @@ class PublicController extends Controller
                     'title' => $article->title,
                     'excerpt' => $article->excerpt,
                     'content' => $cleanContent,
-                    'coverUrl' => $article->cover_url ?: asset('images/maroon.jpg'),
+                    'coverUrl' => $article->cover_url ?: null,
                     'coverUploaderName' => $coverUploaderName,
                     'coverUploaderRole' => $article->coverImage?->uploader?->role?->role_name,
                     'coverImageTitle' => $article->coverImage?->title,
@@ -843,13 +848,14 @@ class PublicController extends Controller
                 'slug' => $a->slug,
                 'title' => $a->title,
                 'excerpt' => $a->excerpt,
-                'imageUrl' => $a->cover_url ?: asset('images/maroon.jpg'),
+                'imageUrl' => $a->cover_url ?: null,
                 'category' => $a->category->name ?? 'The Lens',
                 'categorySlug' => Str::slug($a->category->name ?? 'general'),
                 'publishedAt' => $a->published_at ? $a->published_at->format('M d, Y') : $a->created_at->format('M d, Y'),
                 'views' => $a->views,
                 'likes' => (int) ($a->likes ?? 0),
                 'shares' => $a->shares,
+                'favorites' => (int) ($a->favorites ?? 0),
                 'readMinutes' => $rm,
             ];
         };
@@ -991,11 +997,28 @@ class PublicController extends Controller
     }
 
     /**
+     * Patch cached public article payload counts in-place for instant engagement updates
+     * without blowing away all category/archive caches on every click.
+     */
+    protected function patchCachedArticleMetric(Article $article, string $field, int $value): void
+    {
+        foreach (array_unique(array_filter([$article->slug, (string) $article->id])) as $keySuffix) {
+            $articleCacheKey = "public:article:{$keySuffix}";
+            $cachedPayload = Cache::get($articleCacheKey);
+            if (is_array($cachedPayload) && isset($cachedPayload['props']['article'])) {
+                $cachedPayload['props']['article'][$field] = $value;
+                Cache::put($articleCacheKey, $cachedPayload, 300);
+            }
+        }
+        Cache::forget('public:home');
+    }
+
+    /**
      * Toggle/record a like event for an article.
      */
     public function like(Request $request, int|string $id): JsonResponse
     {
-        $article = Article::findOrFail($id);
+        $article = Article::select(['id', 'slug', 'likes'])->findOrFail($id);
         $action = strtolower((string) $request->input('action', ''));
         $likedFlag = $request->input('liked');
 
@@ -1008,9 +1031,8 @@ class PublicController extends Controller
             DB::table('articles')->where('id', $article->id)->increment('likes');
         }
 
-        Article::clearArticleCaches($article);
-
         $freshLikes = (int) DB::table('articles')->where('id', $article->id)->value('likes');
+        $this->patchCachedArticleMetric($article, 'likes', $freshLikes);
 
         return response()->json([
             'success' => true,
@@ -1023,12 +1045,11 @@ class PublicController extends Controller
      */
     public function share(int|string $id): JsonResponse
     {
-        $article = Article::findOrFail($id);
+        $article = Article::select(['id', 'slug', 'shares'])->findOrFail($id);
         DB::table('articles')->where('id', $article->id)->increment('shares');
 
-        Article::clearArticleCaches($article);
-
         $freshShares = (int) DB::table('articles')->where('id', $article->id)->value('shares');
+        $this->patchCachedArticleMetric($article, 'shares', $freshShares);
 
         return response()->json([
             'success' => true,
@@ -1045,7 +1066,8 @@ class PublicController extends Controller
             'action' => 'required|in:add,remove',
         ]);
 
-        $article = Article::where('slug', $slug)
+        $article = Article::select(['id', 'slug', 'favorites'])
+            ->where('slug', $slug)
             ->when(is_numeric($slug), fn ($q) => $q->orWhere('id', (int) $slug))
             ->firstOrFail();
 
@@ -1058,13 +1080,70 @@ class PublicController extends Controller
             DB::table('articles')->where('id', $article->id)->increment('favorites');
         }
 
-        Article::clearArticleCaches($article);
-
         $freshFavorites = (int) DB::table('articles')->where('id', $article->id)->value('favorites');
+        $this->patchCachedArticleMetric($article, 'favorites', $freshFavorites);
 
         return response()->json([
             'success' => true,
             'favorites' => $freshFavorites,
+        ]);
+    }
+
+    /**
+     * Record a deduplicated public article view (30-minute per-visitor cooldown, bot-filtered).
+     */
+    public function recordView(Request $request, string $slug): JsonResponse
+    {
+        $article = Article::where(function ($q) use ($slug) {
+            $q->where('slug', $slug);
+            if (is_numeric($slug)) {
+                $q->orWhere('id', (int) $slug);
+            }
+        })
+            ->publicReadable()
+            ->first();
+
+        if (!$article) {
+            return response()->json(['message' => 'Article not found'], 404);
+        }
+
+        $currentViews = (int) ($article->views ?? 0);
+        $userAgent = trim((string) $request->userAgent());
+
+        if (
+            $userAgent === ''
+            || preg_match('/bot|crawler|spider|slurp|facebookexternalhit|facebot|twitterbot|linkedinbot|slackbot|whatsapp|telegrambot|curl|wget|python-requests|postman/i', $userAgent)
+        ) {
+            return response()->json([
+                'views' => $currentViews,
+                'counted' => false,
+            ]);
+        }
+
+        $visitorId = trim((string) ($request->header('X-Visitor-Id') ?: $request->input('visitor_id', '')));
+        $visitorId = substr($visitorId, 0, 128);
+        $visitorHash = hash('sha256', (string) $request->ip() . '|' . substr((string) $request->userAgent(), 0, 255) . '|' . $visitorId);
+
+        $lockKey = "article_view:{$article->id}:{$visitorHash}";
+        $counted = Cache::add($lockKey, 1, now()->addMinutes(30));
+
+        if ($counted) {
+            DB::table('articles')->where('id', $article->id)->increment('views');
+            $currentViews = (int) DB::table('articles')->where('id', $article->id)->value('views');
+
+            foreach (array_unique([$slug, $article->slug, (string) $article->id]) as $keySuffix) {
+                $articleCacheKey = "public:article:{$keySuffix}";
+                $cachedPayload = Cache::get($articleCacheKey);
+                if (is_array($cachedPayload) && isset($cachedPayload['props']['article'])) {
+                    $cachedPayload['props']['article']['views'] = $currentViews;
+                    Cache::put($articleCacheKey, $cachedPayload, 300);
+                }
+            }
+        }
+
+        return response()->json([
+            'views' => $currentViews,
+            'counted' => $counted,
         ]);
     }
 
@@ -1224,12 +1303,26 @@ class PublicController extends Controller
      */
     public function submitFeedback(Request $request, FeedbackService $feedbackService): JsonResponse|RedirectResponse
     {
+        // Silent honeypot check: bots filling the hidden `website` field get 200 OK without DB write or email.
+        if (trim((string) $request->input('website', '')) !== '') {
+            if ($request->wantsJson() || $request->isJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Thank you! Your feedback has been submitted successfully.',
+                ]);
+            }
+
+            return redirect()->route('public.feedback')
+                ->with('success', 'Thank you! Your feedback has been submitted successfully.');
+        }
+
         $validated = $request->validate([
             'name' => 'nullable|string|max:100',
-            'email' => 'nullable|email|max:150',
+            'email' => 'nullable|email:rfc|max:150',
             'subject' => 'nullable|string|max:120',
             'category' => 'nullable|string|in:general,editorial,bug,suggestion,other',
             'message' => 'required|string|max:3000',
+            'website' => 'nullable|string|max:255',
         ]);
 
         $feedback = Feedback::create([

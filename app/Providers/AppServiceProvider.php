@@ -6,6 +6,9 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Notifications\Messages\MailMessage;
 use App\Auth\CachedEloquentUserProvider;
@@ -43,6 +46,33 @@ class AppServiceProvider extends ServiceProvider
         // Register Brevo HTTPS API Mail Transport
         Mail::extend('brevo', function (array $config = []) {
             return new BrevoApiTransport($config['key'] ?? config('services.brevo.key'));
+        });
+
+        // Campus-Wi-Fi-friendly API rate limiters (composite IP + visitor/device key + generous IP burst cap)
+        $visitorKey = function (Request $request): string {
+            $device = trim((string) $request->header('X-Visitor-Id')) ?: substr((string) $request->userAgent(), 0, 80);
+            return (string) $request->ip() . '|' . $device;
+        };
+
+        RateLimiter::for('public-engagement', function (Request $request) use ($visitorKey) {
+            return [
+                Limit::perMinute(60)->by('eng:dev:' . $visitorKey($request)),
+                Limit::perMinute(300)->by('eng:ip:' . (string) $request->ip()),
+            ];
+        });
+
+        RateLimiter::for('public-share', function (Request $request) use ($visitorKey) {
+            return [
+                Limit::perMinute(30)->by('share:dev:' . $visitorKey($request)),
+                Limit::perMinute(150)->by('share:ip:' . (string) $request->ip()),
+            ];
+        });
+
+        RateLimiter::for('public-forms', function (Request $request) use ($visitorKey) {
+            return [
+                Limit::perMinutes(10, 10)->by('form:dev:' . $visitorKey($request)),
+                Limit::perMinutes(10, 40)->by('form:ip:' . (string) $request->ip()),
+            ];
         });
 
         // Point password reset links directly to the Vue SPA

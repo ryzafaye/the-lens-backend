@@ -97,10 +97,16 @@ class ProfileController extends Controller
             } catch (\Throwable $e) {
                 if ($request->wantsJson()) {
                     return response()->json([
-                        'message' => 'Failed to upload profile picture to Cloudinary: ' . $e->getMessage(),
+                        'message' => config('app.debug')
+                            ? 'Failed to upload profile picture to Cloudinary: ' . $e->getMessage()
+                            : 'Failed to upload profile picture. Please try again.',
                     ], 500);
                 }
-                return back()->withErrors(['avatar' => 'Failed to upload image to Cloudinary: ' . $e->getMessage()]);
+                return back()->withErrors([
+                    'avatar' => config('app.debug')
+                        ? 'Failed to upload image to Cloudinary: ' . $e->getMessage()
+                        : 'Failed to upload profile picture. Please try again.',
+                ]);
             }
         } elseif ($request->boolean('remove_avatar') || $request->input('remove_avatar') === '1') {
             // On Remove: delete existing image from Cloudinary, then set both URL and public_id to null
@@ -210,7 +216,9 @@ class ProfileController extends Controller
             ], 200);
         } catch (\Throwable $e) {
             return response()->json([
-                'message' => 'Failed to upload profile picture: ' . $e->getMessage(),
+                'message' => config('app.debug')
+                    ? 'Failed to upload profile picture: ' . $e->getMessage()
+                    : 'Failed to upload profile picture. Please try again.',
             ], 500);
         }
     }
