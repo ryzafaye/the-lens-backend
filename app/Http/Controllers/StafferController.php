@@ -132,8 +132,6 @@ class StafferController extends Controller
             ->where('user_id', $user->id)
             ->whereRaw("LOWER(status) = 'published'")
             ->where('is_archived', false)
-            ->whereRaw('COALESCE(published_at, created_at) >= ?', [$curMonthStartDb])
-            ->whereRaw('COALESCE(published_at, created_at) <= ?', [$curMonthEndDb])
             ->orderByDesc('views')
             ->orderByDesc('published_at')
             ->orderByDesc('id')

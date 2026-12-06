@@ -460,10 +460,17 @@ class StafferRoleWorkflowTest extends TestCase
                 ->assertJsonPath('metrics.totalViews', 2309)
                 ->assertJsonPath('metrics.currentMonthLabel', 'December 2026')
                 ->assertJsonCount(6, 'monthlyTrend')
-                ->assertJsonCount(2, 'mostViewedThisMonth');
+                ->assertJsonCount(5, 'mostViewedThisMonth');
 
+            // Top 5 published non-archived articles of this staffer ordered by views desc
             $topTitles = array_column($res->json('mostViewedThisMonth'), 'title');
-            $this->assertSame(['Dec Top 1', 'Dec Top 2'], $topTitles);
+            $this->assertSame([
+                'June Outside Window',
+                'Nov High Story',
+                'Dec Top 1',
+                'Dec Top 2',
+                'Jul Window Edge',
+            ], $topTitles);
         } finally {
             Carbon::setTestNow();
         }
