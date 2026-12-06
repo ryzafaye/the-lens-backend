@@ -63,7 +63,7 @@ class DatabaseSeeder extends Seeder
             ['student_number' => '2026-00018-BN-0', 'name' => 'Nealyn D. Mejia', 'role' => 'Associate Media and Public Communications Head'],
             ['student_number' => '2026-00019-BN-0', 'name' => 'Gianne Keith C. Sendon', 'role' => 'Photojournalist Head'],
             ['student_number' => '2026-00020-BN-0', 'name' => 'Jhezyah Maffe S. Fernandez', 'role' => 'Cartoonist Head'],
-            ['student_number' => '2026-00021-BN-0', 'name' => 'The Lens Staffer', 'role' => 'Staffer'],
+            ['student_number' => '2026-00021-BN-0', 'name' => 'Lens Staffer', 'role' => 'Staffer'],
         ];
 
         foreach ($roster as $member) {

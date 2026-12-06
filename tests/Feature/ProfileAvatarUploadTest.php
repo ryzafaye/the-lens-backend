@@ -80,15 +80,16 @@ class ProfileAvatarUploadTest extends TestCase
             'password' => Hash::make('password123'),
         ]);
 
-        // 4MB file exceeds max:3072
-        $largeFile = UploadedFile::fake()->create('large.jpg', 4000, 'image/jpeg');
+        // 5.2MB file exceeds max:5120
+        $largeFile = UploadedFile::fake()->create('large.jpg', 5200, 'image/jpeg');
 
         $response = $this->actingAs($user)->postJson('/api/profile/avatar', [
             'image' => $largeFile,
         ]);
 
         $response->assertStatus(422)
-            ->assertJsonValidationErrors(['image']);
+            ->assertJsonValidationErrors(['image'])
+            ->assertJsonPath('errors.image.0', 'The image must not exceed 5MB.');
     }
 
     public function test_avatar_uploads_via_service_and_updates_user(): void
@@ -377,7 +378,7 @@ class ProfileAvatarUploadTest extends TestCase
         $this->assertNull($user->profile_picture_public_id);
     }
 
-    public function test_update_info_validates_avatar_max_size_3072kb(): void
+    public function test_update_info_validates_avatar_max_size_5120kb(): void
     {
         $role = Role::firstOrCreate(['role_name' => 'Writer']);
         $user = User::create([
@@ -388,7 +389,7 @@ class ProfileAvatarUploadTest extends TestCase
             'password' => Hash::make('password123'),
         ]);
 
-        $largeFile = UploadedFile::fake()->create('too_large.jpg', 4000, 'image/jpeg');
+        $largeFile = UploadedFile::fake()->create('too_large.jpg', 5200, 'image/jpeg');
 
         $response = $this->actingAs($user)->postJson('/api/profile/update-info', [
             'full_name' => 'Test Writer',
@@ -397,6 +398,7 @@ class ProfileAvatarUploadTest extends TestCase
         ]);
 
         $response->assertStatus(422)
-            ->assertJsonValidationErrors(['avatar']);
+            ->assertJsonValidationErrors(['avatar'])
+            ->assertJsonPath('errors.avatar.0', 'The image must not exceed 5MB.');
     }
 }

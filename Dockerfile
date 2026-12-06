@@ -31,6 +31,10 @@ COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 # Enable Apache mod_rewrite
 RUN a2enmod rewrite
 
+# Configure PHP upload limits slightly above Laravel's 5MB validation cap
+# so files between 2MB and 5MB succeed and >5MB files return clean Laravel 422 JSON errors
+RUN printf 'upload_max_filesize = 10M\npost_max_size = 12M\n' > /usr/local/etc/php/conf.d/uploads.ini
+
 # Configure Apache virtual host with DocumentRoot set to Laravel's public directory
 RUN printf '<VirtualHost *:80>\n\
     ServerAdmin webmaster@localhost\n\

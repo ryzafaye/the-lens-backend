@@ -60,7 +60,7 @@ class ProfileController extends Controller
             'full_name' => ['required', 'string', 'min:2', 'max:80'],
             'student_number' => ['required', 'string', 'regex:/^\d{4}-\d{5}-BN-0$/', 'max:30', 'unique:users,student_number,' . $user->id],
             'email' => ['sometimes', 'required', 'string', 'email:rfc', 'max:255', 'unique:users,email,' . $user->id],
-            'avatar' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:3072'],
+            'avatar' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
         ], [
             'full_name.required' => 'Full name is required.',
             'full_name.min' => 'Please enter a valid full name (at least 2 characters).',
@@ -70,6 +70,9 @@ class ProfileController extends Controller
             'email.required' => 'Email address is required.',
             'email.email' => 'Please enter a valid email address.',
             'email.unique' => 'This email address is already used by another account.',
+            'avatar.image' => 'The profile photo must be a valid image file.',
+            'avatar.mimes' => 'The profile photo must be a JPG, PNG, or WEBP image.',
+            'avatar.max' => 'The image must not exceed 5MB.',
         ]);
 
         $user->full_name = trim($validated['full_name']);
@@ -150,7 +153,7 @@ class ProfileController extends Controller
 
     /**
      * Upload user profile avatar to Cloudinary.
-     * Validates image (image|mimes:jpeg,png,jpg,webp|max:3072),
+     * Validates image (image|mimes:jpeg,png,jpg,webp|max:5120),
      * uploads via ImageUploadService, saves URL to user, and returns JSON.
      *
      * @param Request $request
@@ -172,7 +175,11 @@ class ProfileController extends Controller
         $field = ($request->hasFile('avatar') || $request->has('avatar')) ? 'avatar' : 'image';
 
         $request->validate([
-            $field => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:3072'],
+            $field => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:5120'],
+        ], [
+            "{$field}.image" => 'The profile photo must be a valid image file.',
+            "{$field}.mimes" => 'The profile photo must be a JPG, PNG, or WEBP image.',
+            "{$field}.max" => 'The image must not exceed 5MB.',
         ]);
 
         $file = $request->file($field);
