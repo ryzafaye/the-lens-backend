@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 
 class AuthController extends Controller
 {
@@ -109,7 +110,36 @@ class AuthController extends Controller
             'password' => ['required'],
         ]);
 
+        $normalizedAccount = strtolower(trim((string) $credentials['student_number']));
+        $accountThrottleKey = 'login-account:' . hash('sha256', $normalizedAccount);
+        $maxAttempts = 5;
+        $decaySeconds = 300; // 5 minutes
+
+        if (RateLimiter::tooManyAttempts($accountThrottleKey, $maxAttempts)) {
+            $seconds = max(1, (int) RateLimiter::availableIn($accountThrottleKey));
+            if ($seconds >= 60) {
+                $minutes = (int) ceil($seconds / 60);
+                $waitText = $minutes . ' ' . ($minutes === 1 ? 'minute' : 'minutes');
+            } else {
+                $waitText = $seconds . ' ' . ($seconds === 1 ? 'second' : 'seconds');
+            }
+            $lockoutMessage = "Too many failed login attempts. Please try again in {$waitText}.";
+
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'message' => $lockoutMessage,
+                    'retry_after' => $seconds,
+                ], 429)->header('Retry-After', (string) $seconds);
+            }
+
+            return back()->withErrors([
+                'student_number' => $lockoutMessage,
+            ])->onlyInput('student_number');
+        }
+
         if (Auth::attempt($credentials)) {
+            RateLimiter::clear($accountThrottleKey);
+
             /** @var \App\Models\User $user */
             $user = Auth::user();
 
@@ -155,6 +185,8 @@ class AuthController extends Controller
             // Fallback redirects for non-API POST
             return redirect($portal === 'officer' ? '/officer/dashboard' : '/staffer/dashboard');
         }
+
+        RateLimiter::hit($accountThrottleKey, $decaySeconds);
 
         if ($request->expectsJson() || $request->is('api/*')) {
             return response()->json([

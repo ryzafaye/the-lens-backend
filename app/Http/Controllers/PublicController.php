@@ -997,11 +997,28 @@ class PublicController extends Controller
     }
 
     /**
+     * Patch cached public article payload counts in-place for instant engagement updates
+     * without blowing away all category/archive caches on every click.
+     */
+    protected function patchCachedArticleMetric(Article $article, string $field, int $value): void
+    {
+        foreach (array_unique(array_filter([$article->slug, (string) $article->id])) as $keySuffix) {
+            $articleCacheKey = "public:article:{$keySuffix}";
+            $cachedPayload = Cache::get($articleCacheKey);
+            if (is_array($cachedPayload) && isset($cachedPayload['props']['article'])) {
+                $cachedPayload['props']['article'][$field] = $value;
+                Cache::put($articleCacheKey, $cachedPayload, 300);
+            }
+        }
+        Cache::forget('public:home');
+    }
+
+    /**
      * Toggle/record a like event for an article.
      */
     public function like(Request $request, int|string $id): JsonResponse
     {
-        $article = Article::findOrFail($id);
+        $article = Article::select(['id', 'slug', 'likes'])->findOrFail($id);
         $action = strtolower((string) $request->input('action', ''));
         $likedFlag = $request->input('liked');
 
@@ -1014,9 +1031,8 @@ class PublicController extends Controller
             DB::table('articles')->where('id', $article->id)->increment('likes');
         }
 
-        Article::clearArticleCaches($article);
-
         $freshLikes = (int) DB::table('articles')->where('id', $article->id)->value('likes');
+        $this->patchCachedArticleMetric($article, 'likes', $freshLikes);
 
         return response()->json([
             'success' => true,
@@ -1029,12 +1045,11 @@ class PublicController extends Controller
      */
     public function share(int|string $id): JsonResponse
     {
-        $article = Article::findOrFail($id);
+        $article = Article::select(['id', 'slug', 'shares'])->findOrFail($id);
         DB::table('articles')->where('id', $article->id)->increment('shares');
 
-        Article::clearArticleCaches($article);
-
         $freshShares = (int) DB::table('articles')->where('id', $article->id)->value('shares');
+        $this->patchCachedArticleMetric($article, 'shares', $freshShares);
 
         return response()->json([
             'success' => true,
@@ -1051,7 +1066,8 @@ class PublicController extends Controller
             'action' => 'required|in:add,remove',
         ]);
 
-        $article = Article::where('slug', $slug)
+        $article = Article::select(['id', 'slug', 'favorites'])
+            ->where('slug', $slug)
             ->when(is_numeric($slug), fn ($q) => $q->orWhere('id', (int) $slug))
             ->firstOrFail();
 
@@ -1064,9 +1080,8 @@ class PublicController extends Controller
             DB::table('articles')->where('id', $article->id)->increment('favorites');
         }
 
-        Article::clearArticleCaches($article);
-
         $freshFavorites = (int) DB::table('articles')->where('id', $article->id)->value('favorites');
+        $this->patchCachedArticleMetric($article, 'favorites', $freshFavorites);
 
         return response()->json([
             'success' => true,
@@ -1288,12 +1303,26 @@ class PublicController extends Controller
      */
     public function submitFeedback(Request $request, FeedbackService $feedbackService): JsonResponse|RedirectResponse
     {
+        // Silent honeypot check: bots filling the hidden `website` field get 200 OK without DB write or email.
+        if (trim((string) $request->input('website', '')) !== '') {
+            if ($request->wantsJson() || $request->isJson() || $request->ajax() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Thank you! Your feedback has been submitted successfully.',
+                ]);
+            }
+
+            return redirect()->route('public.feedback')
+                ->with('success', 'Thank you! Your feedback has been submitted successfully.');
+        }
+
         $validated = $request->validate([
             'name' => 'nullable|string|max:100',
-            'email' => 'nullable|email|max:150',
+            'email' => 'nullable|email:rfc|max:150',
             'subject' => 'nullable|string|max:120',
             'category' => 'nullable|string|in:general,editorial,bug,suggestion,other',
             'message' => 'required|string|max:3000',
+            'website' => 'nullable|string|max:255',
         ]);
 
         $feedback = Feedback::create([

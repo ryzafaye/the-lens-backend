@@ -163,6 +163,8 @@ class StafferRoleWorkflowTest extends TestCase
 
     public function test_staffer_submit_article_enforces_ownership_and_forbids_direct_publish(): void
     {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+
         $composerRes = $this->actingAs($this->staffer)->getJson('/api/staffer/submit-article');
         $composerRes->assertOk();
         $firstUser = $composerRes->json('users.0') ?? [];

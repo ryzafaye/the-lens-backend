@@ -115,7 +115,7 @@ class StafferController extends Controller
             : $sixMonthsStartManila->format('M Y') . ' – ' . $nowManila->format('M Y');
 
         $recentRows = Article::with(['category:id,name', 'authors:id,full_name', 'coverImage:id,article_id,file_url,is_cover,title,uploader_id'])
-            ->select(self::LIST_COLUMNS)
+            ->select(array_merge(self::LIST_COLUMNS, ['content']))
             ->where('user_id', $user->id)
             ->latest('updated_at')
             ->take(5)
@@ -124,11 +124,11 @@ class StafferController extends Controller
         $revisionIds = $this->resolveRevisionArticleIds($recentRows);
 
         $recentSubmissions = $recentRows
-            ->map(fn (Article $art) => $this->formatSubmission($art, false, isset($revisionIds[(int) $art->id])))
+            ->map(fn (Article $art) => $this->formatSubmission($art, true, isset($revisionIds[(int) $art->id])))
             ->values();
 
         $mostViewedThisMonth = Article::with(['category:id,name', 'authors:id,full_name', 'coverImage:id,article_id,file_url,is_cover,title,uploader_id'])
-            ->select(self::LIST_COLUMNS)
+            ->select(array_merge(self::LIST_COLUMNS, ['content']))
             ->where('user_id', $user->id)
             ->whereRaw("LOWER(status) = 'published'")
             ->where('is_archived', false)
@@ -139,7 +139,7 @@ class StafferController extends Controller
             ->orderByDesc('id')
             ->limit(5)
             ->get()
-            ->map(fn (Article $art) => $this->formatSubmission($art, false))
+            ->map(fn (Article $art) => $this->formatSubmission($art, true))
             ->values();
 
         return response()->json([
@@ -255,6 +255,14 @@ class StafferController extends Controller
             return $denied;
         }
 
+        // Silent honeypot check
+        if (trim((string) $request->input('website', '')) !== '') {
+            return response()->json([
+                'success' => true,
+                'message' => 'Article submitted and is now Pending Review.',
+            ]);
+        }
+
         // Staffers are never allowed to direct-publish articles.
         $requestedStatus = strtolower(trim((string) $request->input('status', '')));
         $requestedAction = strtolower(trim((string) $request->input('action', '')));
@@ -283,7 +291,7 @@ class StafferController extends Controller
             'article_id' => 'nullable|integer',
             'excerpt' => $isDraft ? 'nullable|string|max:255' : 'required|string|max:255',
             'content' => $isDraft ? 'nullable|string' : 'required|string',
-            'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp,gif|max:10240',
+            'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:10240',
             'cover_title' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
             'remove_cover' => 'nullable|boolean',

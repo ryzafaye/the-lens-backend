@@ -79,10 +79,11 @@ class Article extends Model
 
         $text = $content;
 
-        // 1. Strip dangerous tags, event handlers, and javascript: links
-        $text = preg_replace('/<(script|style|iframe|object|embed)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/i', '', $text);
-        $text = preg_replace('/\s+on\w+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $text);
-        $text = preg_replace('/href\s*=\s*["\']\s*javascript:[^"\']*["\']/i', 'href="#"', $text);
+        // 1. Strip dangerous tags, event handlers, and unsafe URL protocols
+        $text = preg_replace('/<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1>/i', '', $text);
+        $text = preg_replace('/<\/?(?:script|style|iframe|object|embed|svg|math)\b[^>]*>/i', '', $text);
+        $text = preg_replace('/\s+on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $text);
+        $text = preg_replace('/\b(href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|\'\s*(?:javascript|vbscript|data):[^\']*\'|(?:javascript|vbscript|data):[^\s>]+)/i', '$1="#"', $text);
 
         // 2. Decode HTML entities (up to 3 passes if double-escaped tags like &lt;p&gt; exist)
         for ($i = 0; $i < 3; $i++) {
@@ -93,6 +94,12 @@ class Article extends Model
             if ($decoded === $text) break;
             $text = $decoded;
         }
+
+        // Re-strip dangerous tags/handlers/protocols after entity decoding to block encoded XSS payloads
+        $text = preg_replace('/<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1>/i', '', $text);
+        $text = preg_replace('/<\/?(?:script|style|iframe|object|embed|svg|math)\b[^>]*>/i', '', $text);
+        $text = preg_replace('/\s+on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $text);
+        $text = preg_replace('/\b(href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|\'\s*(?:javascript|vbscript|data):[^\']*\'|(?:javascript|vbscript|data):[^\s>]+)/i', '$1="#"', $text);
 
         // Replace non-breaking spaces
         $text = str_replace(["&nbsp;", "\u{00A0}"], ' ', $text);
@@ -149,6 +156,17 @@ class Article extends Model
         // 8. Strip all tags EXCEPT semantic rich text formatting tags (NO <div>, NO <br>, NO <code>, NO <pre>)
         $allowedTags = '<p><ul><ol><li><h2><h3><h4><blockquote><strong><b><em><i><u><s><strike><del><sub><sup><a><hr>';
         $text = strip_tags($text, $allowedTags);
+
+        // Final XSS defense pass on surviving tags: strip any remaining on* handlers or unsafe href protocols
+        $text = preg_replace('/\s+on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $text);
+        $text = preg_replace_callback('/\bhref\s*=\s*(["\'])(.*?)\1/i', function ($m) {
+            $rawHref = html_entity_decode(trim($m[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $normalized = preg_replace('/[\x00-\x20]+/', '', $rawHref);
+            if (preg_match('/^(?:https?:\/\/|mailto:|\/|#)/i', (string) $normalized)) {
+                return 'href=' . $m[1] . $m[2] . $m[1];
+            }
+            return 'href="#"';
+        }, $text);
 
         // 9. Remove any empty tags that might have resulted (preserving <li> with nested lists)
         $text = preg_replace('/<(?:p|h[1-6]|blockquote)[^>]*>\s*<\/(?:p|h[1-6]|blockquote)>/i', '', $text);

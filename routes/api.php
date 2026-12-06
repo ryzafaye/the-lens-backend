@@ -32,12 +32,12 @@ Route::get('sanctum/csrf-cookie', function () {
     ]);
 })->middleware('web');
 
-// Auth endpoints
-Route::post('login', [AuthController::class, 'login'])->middleware('web');
+// Auth endpoints (per-account 5-attempt/5-min lockout in AuthController + campus-Wi-Fi-safe IP burst cap)
+Route::post('login', [AuthController::class, 'login'])->middleware(['web', 'throttle:20,5']);
 Route::post('logout', [AuthController::class, 'logout'])->middleware('web');
 Route::get('user', [AuthController::class, 'user'])->middleware('web');
-Route::post('forgot-password', [PasswordResetController::class, 'forgotPassword'])->middleware(['web', 'throttle:10,1']);
-Route::post('reset-password', [PasswordResetController::class, 'resetPassword'])->middleware(['web', 'throttle:10,1']);
+Route::post('forgot-password', [PasswordResetController::class, 'forgotPassword'])->middleware(['web', 'throttle:5,1']);
+Route::post('reset-password', [PasswordResetController::class, 'resetPassword'])->middleware(['web', 'throttle:5,1']);
 Route::get('pages/dashboard', [AuthController::class, 'dashboardPage'])->middleware('web');
 
 // Authenticated editorial & shared profile routes
@@ -107,7 +107,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
     Route::prefix('staffer')->middleware(['role:staffer'])->group(function () {
         Route::get('dashboard', [StafferController::class, 'dashboard']);
         Route::get('submit-article', [StafferController::class, 'submitArticle']);
-        Route::post('submit-article', [StafferController::class, 'storeArticle']);
+        Route::post('submit-article', [StafferController::class, 'storeArticle'])->middleware('throttle:public-forms');
         Route::delete('drafts/{id}', [StafferController::class, 'destroyDraft']);
         Route::get('my-submissions', [StafferController::class, 'mySubmissions']);
         Route::get('profile-settings', [StafferController::class, 'profileSettings']);
@@ -115,42 +115,58 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
 });
 
 // Public Reader Website Endpoints
-Route::get('pages/public/home', [PublicController::class, 'apiHome'])->middleware('web');
-Route::get('pages/public/search', [PublicController::class, 'apiSearch'])->middleware('web');
-Route::get('pages/public/favorites', [PublicController::class, 'apiFavorites'])->middleware('web');
-Route::post('pages/public/favorites', [PublicController::class, 'apiFavorites'])->middleware('web');
-Route::get('pages/public/archive', [PublicController::class, 'apiArchives'])->middleware('web');
-Route::get('pages/public/archives', [PublicController::class, 'apiArchives'])->middleware('web');
-Route::get('pages/public/category/{category_slug}', [PublicController::class, 'apiCategory'])->middleware('web');
-Route::get('pages/public/article/{article_slug}', [PublicController::class, 'apiArticle'])->middleware('web');
-Route::post('pages/public/articles/{slug}/view', [PublicController::class, 'recordView'])->middleware(['web', 'throttle:30,1']);
-Route::post('pages/public/article/{id}/like', [PublicController::class, 'like'])->middleware('web');
-Route::post('pages/public/article/{id}/share', [PublicController::class, 'share'])->middleware('web');
-Route::post('pages/public/articles/{slug}/favorite', [PublicController::class, 'favorite'])->middleware('web');
-Route::get('pages/public/author/{author_id}', [PublicController::class, 'apiAuthor'])->middleware('web');
-Route::get('pages/public/officers', [PublicController::class, 'apiOfficers'])->middleware('web');
-Route::get('pages/public/members', [PublicController::class, 'apiMembers'])->middleware('web');
-Route::get('pages/public/transparency', [PublicController::class, 'apiTransparency'])->middleware('web');
-Route::post('pages/public/feedback', [PublicController::class, 'submitFeedback'])->middleware('web');
+Route::prefix('pages/public')->middleware('web')->group(function () {
+    Route::middleware('throttle:120,1')->group(function () {
+        Route::get('home', [PublicController::class, 'apiHome']);
+        Route::get('search', [PublicController::class, 'apiSearch']);
+        Route::get('favorites', [PublicController::class, 'apiFavorites']);
+        Route::post('favorites', [PublicController::class, 'apiFavorites']);
+        Route::get('archive', [PublicController::class, 'apiArchives']);
+        Route::get('archives', [PublicController::class, 'apiArchives']);
+        Route::get('category/{category_slug}', [PublicController::class, 'apiCategory']);
+        Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
+        Route::get('author/{author_id}', [PublicController::class, 'apiAuthor']);
+        Route::get('officers', [PublicController::class, 'apiOfficers']);
+        Route::get('members', [PublicController::class, 'apiMembers']);
+        Route::get('transparency', [PublicController::class, 'apiTransparency']);
+    });
+
+    Route::middleware('throttle:public-engagement')->group(function () {
+        Route::post('articles/{slug}/view', [PublicController::class, 'recordView']);
+        Route::post('article/{id}/like', [PublicController::class, 'like']);
+        Route::post('articles/{slug}/favorite', [PublicController::class, 'favorite']);
+    });
+
+    Route::post('article/{id}/share', [PublicController::class, 'share'])->middleware('throttle:public-share');
+
+    Route::post('feedback', [PublicController::class, 'submitFeedback'])->middleware('throttle:public-forms');
+});
 
 Route::prefix('public')->middleware('web')->group(function () {
-    Route::get('home', [PublicController::class, 'apiHome']);
-    Route::get('search', [PublicController::class, 'apiSearch']);
-    Route::get('favorites', [PublicController::class, 'apiFavorites']);
-    Route::post('favorites', [PublicController::class, 'apiFavorites']);
-    Route::get('archive', [PublicController::class, 'apiArchives']);
-    Route::get('archives', [PublicController::class, 'apiArchives']);
-    Route::get('category/{category_slug}', [PublicController::class, 'apiCategory']);
-    Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
-    Route::post('articles/{slug}/view', [PublicController::class, 'recordView'])->middleware('throttle:30,1');
-    Route::post('article/{id}/like', [PublicController::class, 'like']);
-    Route::post('article/{id}/share', [PublicController::class, 'share']);
-    Route::post('articles/{slug}/favorite', [PublicController::class, 'favorite']);
-    Route::get('author/{author_id}', [PublicController::class, 'apiAuthor']);
-    Route::get('officers', [PublicController::class, 'apiOfficers']);
-    Route::get('members', [PublicController::class, 'apiMembers']);
-    Route::get('transparency', [PublicController::class, 'apiTransparency']);
-    Route::post('feedback', [PublicController::class, 'submitFeedback']);
+    Route::middleware('throttle:120,1')->group(function () {
+        Route::get('home', [PublicController::class, 'apiHome']);
+        Route::get('search', [PublicController::class, 'apiSearch']);
+        Route::get('favorites', [PublicController::class, 'apiFavorites']);
+        Route::post('favorites', [PublicController::class, 'apiFavorites']);
+        Route::get('archive', [PublicController::class, 'apiArchives']);
+        Route::get('archives', [PublicController::class, 'apiArchives']);
+        Route::get('category/{category_slug}', [PublicController::class, 'apiCategory']);
+        Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
+        Route::get('author/{author_id}', [PublicController::class, 'apiAuthor']);
+        Route::get('officers', [PublicController::class, 'apiOfficers']);
+        Route::get('members', [PublicController::class, 'apiMembers']);
+        Route::get('transparency', [PublicController::class, 'apiTransparency']);
+    });
+
+    Route::middleware('throttle:public-engagement')->group(function () {
+        Route::post('articles/{slug}/view', [PublicController::class, 'recordView']);
+        Route::post('article/{id}/like', [PublicController::class, 'like']);
+        Route::post('articles/{slug}/favorite', [PublicController::class, 'favorite']);
+    });
+
+    Route::post('article/{id}/share', [PublicController::class, 'share'])->middleware('throttle:public-share');
+
+    Route::post('feedback', [PublicController::class, 'submitFeedback'])->middleware('throttle:public-forms');
 });
 
 Route::post('csrf-test', function () {
