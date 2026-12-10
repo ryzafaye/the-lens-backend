@@ -49,7 +49,7 @@ class ArticleImageService
 
         if ($uploadService !== null) {
             try {
-                $folder = 'the-lens/' . Str::plural($imageType);
+                $folder = ImageUploadService::resolveFolder(Str::plural($imageType));
                 $uploadRes = $uploadService->uploadImage($fileOrData, $folder);
                 if (!empty($uploadRes['secure_url'])) {
                     $fileUrl = (string) $uploadRes['secure_url'];

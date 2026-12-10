@@ -8,6 +8,7 @@ use App\Models\Article;
 use App\Models\Category;
 use App\Models\Feedback;
 use App\Models\User;
+use App\Services\ContentModerationService;
 use App\Services\FeedbackService;
 use App\Services\PublicationOfficerService;
 use Illuminate\Http\JsonResponse;
@@ -16,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class PublicController extends Controller
@@ -270,6 +272,7 @@ class PublicController extends Controller
     {
         $categoryParam = (string) $request->query('category', 'All');
         $yearParam = trim((string) $request->query('year', 'all'));
+        $monthParam = trim((string) $request->query('month', 'all'));
         $queryParam = trim((string) $request->query('q', ''));
         $sortBy = (string) $request->query('sort', 'newest');
         $dateType = (string) $request->query('dateType', 'any');
@@ -284,8 +287,9 @@ class PublicController extends Controller
 
         if ($canCacheArchive) {
             $yearKey = $yearParam !== '' ? strtolower($yearParam) : 'all';
+            $monthKey = $monthParam !== '' ? strtolower($monthParam) : 'all';
             $catKey = strtolower(trim($categoryParam ?: 'all'));
-            $archiveCacheKey = "public:archive:{$yearKey}:{$catKey}:page:{$page}";
+            $archiveCacheKey = "public:archive:{$yearKey}:{$monthKey}:{$catKey}:page:{$page}";
 
             $payload = Article::rememberRegisteredCache(
                 'cache_registry:public_archive',
@@ -304,6 +308,7 @@ class PublicController extends Controller
     {
         $categoryParam = (string) $request->query('category', 'All');
         $yearParam = trim((string) $request->query('year', 'all'));
+        $monthParam = trim((string) $request->query('month', 'all'));
         $queryParam = trim((string) $request->query('q', ''));
         $sortBy = (string) $request->query('sort', 'newest');
         $dateType = (string) $request->query('dateType', 'any');
@@ -340,6 +345,20 @@ class PublicController extends Controller
                                ->whereBetween('created_at', [$yearStart, $yearEnd]);
                   });
             });
+        }
+
+        if ($monthParam !== '' && strtolower($monthParam) !== 'all' && is_numeric($monthParam)) {
+            $monthInt = (int) $monthParam;
+            if ($monthInt >= 1 && $monthInt <= 12) {
+                $driver = DB::connection()->getDriverName();
+                if ($driver === 'pgsql') {
+                    $articlesQuery->whereRaw('EXTRACT(MONTH FROM COALESCE(published_at, created_at)) = ?', [$monthInt]);
+                } elseif ($driver === 'sqlite') {
+                    $articlesQuery->whereRaw("CAST(strftime('%m', COALESCE(published_at, created_at)) AS INTEGER) = ?", [$monthInt]);
+                } else {
+                    $articlesQuery->whereRaw('MONTH(COALESCE(published_at, created_at)) = ?', [$monthInt]);
+                }
+            }
         }
 
         if ($categoryParam !== 'All' && !empty($categoryParam)) {
@@ -1301,7 +1320,7 @@ class PublicController extends Controller
     /**
      * Handle Feedback form submission.
      */
-    public function submitFeedback(Request $request, FeedbackService $feedbackService): JsonResponse|RedirectResponse
+    public function submitFeedback(Request $request, FeedbackService $feedbackService, ContentModerationService $moderationService): JsonResponse|RedirectResponse
     {
         // Silent honeypot check: bots filling the hidden `website` field get 200 OK without DB write or email.
         if (trim((string) $request->input('website', '')) !== '') {
@@ -1324,6 +1343,17 @@ class PublicController extends Controller
             'message' => 'required|string|max:3000',
             'website' => 'nullable|string|max:255',
         ]);
+
+        // Block hate speech, threats, and severe profanity (English & Filipino) with per-field 422 errors
+        $moderationErrors = $moderationService->validateFields([
+            'name' => $validated['name'] ?? null,
+            'subject' => $validated['subject'] ?? null,
+            'message' => $validated['message'],
+        ]);
+
+        if (!empty($moderationErrors)) {
+            throw ValidationException::withMessages($moderationErrors);
+        }
 
         $feedback = Feedback::create([
             'name' => $validated['name'] ?? null,

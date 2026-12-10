@@ -603,11 +603,11 @@ class StafferRoleWorkflowTest extends TestCase
         $mockUploadService = Mockery::mock(ImageUploadService::class);
         $mockUploadService->shouldReceive('uploadImage')
             ->once()
-            ->withArgs(fn ($file, $folder) => $file instanceof UploadedFile && $folder === 'the-lens/photos')
+            ->withArgs(fn ($file, $folder) => $file instanceof UploadedFile && $folder === 'the-lens/staging/photos')
             ->andReturn([
-                'secure_url' => 'https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/photos/staffer_draft_cover.png',
-                'public_id' => 'the-lens/photos/staffer_draft_cover',
-                'url' => 'https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/photos/staffer_draft_cover.png',
+                'secure_url' => 'https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/staging/photos/staffer_draft_cover.png',
+                'public_id' => 'the-lens/staging/photos/staffer_draft_cover',
+                'url' => 'https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/staging/photos/staffer_draft_cover.png',
             ]);
         $this->app->instance(ImageUploadService::class, $mockUploadService);
 
@@ -626,12 +626,12 @@ class StafferRoleWorkflowTest extends TestCase
         $draftId = (int) $draftRes->json('article.id');
         $returnedDraftUrl = (string) $draftRes->json('article.image');
         $this->assertStringStartsWith('https://res.cloudinary.com/demo/image/upload/', $returnedDraftUrl);
-        $this->assertStringContainsString('the-lens/photos/staffer_draft_cover.png', $returnedDraftUrl);
+        $this->assertStringContainsString('the-lens/staging/photos/staffer_draft_cover.png', $returnedDraftUrl);
         $this->assertStringNotContainsString('/uploads/photos/', $returnedDraftUrl);
 
         $coverRecord = ArticleImage::where('article_id', $draftId)->where('is_cover', true)->firstOrFail();
-        $this->assertSame('https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/photos/staffer_draft_cover.png', $coverRecord->file_url);
-        $this->assertSame('the-lens/photos/staffer_draft_cover', $coverRecord->public_id);
+        $this->assertSame('https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/staging/photos/staffer_draft_cover.png', $coverRecord->file_url);
+        $this->assertSame('the-lens/staging/photos/staffer_draft_cover', $coverRecord->public_id);
         $this->assertSame('pending', $coverRecord->status);
     }
 
@@ -665,11 +665,11 @@ class StafferRoleWorkflowTest extends TestCase
         $mockUploadService = Mockery::mock(ImageUploadService::class);
         $mockUploadService->shouldReceive('uploadImage')
             ->once()
-            ->withArgs(fn ($file, $folder) => $file instanceof UploadedFile && $folder === 'the-lens/photos')
+            ->withArgs(fn ($file, $folder) => $file instanceof UploadedFile && $folder === 'the-lens/staging/photos')
             ->andReturn([
-                'secure_url' => 'https://res.cloudinary.com/demo/image/upload/v2000/the-lens/photos/replaced_cover.png',
-                'public_id' => 'the-lens/photos/replaced_cover',
-                'url' => 'https://res.cloudinary.com/demo/image/upload/v2000/the-lens/photos/replaced_cover.png',
+                'secure_url' => 'https://res.cloudinary.com/demo/image/upload/v2000/the-lens/staging/photos/replaced_cover.png',
+                'public_id' => 'the-lens/staging/photos/replaced_cover',
+                'url' => 'https://res.cloudinary.com/demo/image/upload/v2000/the-lens/staging/photos/replaced_cover.png',
             ]);
         $this->app->instance(ImageUploadService::class, $mockUploadService);
 
@@ -688,21 +688,21 @@ class StafferRoleWorkflowTest extends TestCase
         $submitRes->assertStatus(201);
         $returnedSubmitUrl = (string) $submitRes->json('article.image');
         $this->assertStringStartsWith('https://res.cloudinary.com/demo/image/upload/', $returnedSubmitUrl);
-        $this->assertStringContainsString('the-lens/photos/replaced_cover.png', $returnedSubmitUrl);
+        $this->assertStringContainsString('the-lens/staging/photos/replaced_cover.png', $returnedSubmitUrl);
         $this->assertStringNotContainsString('/uploads/photos/', $returnedSubmitUrl);
 
         $oldCover->refresh();
         $this->assertFalse((bool) $oldCover->is_cover);
 
         $activeCover = ArticleImage::where('article_id', $draft->id)->where('is_cover', true)->firstOrFail();
-        $this->assertSame('https://res.cloudinary.com/demo/image/upload/v2000/the-lens/photos/replaced_cover.png', $activeCover->file_url);
-        $this->assertSame('the-lens/photos/replaced_cover', $activeCover->public_id);
+        $this->assertSame('https://res.cloudinary.com/demo/image/upload/v2000/the-lens/staging/photos/replaced_cover.png', $activeCover->file_url);
+        $this->assertSame('the-lens/staging/photos/replaced_cover', $activeCover->public_id);
 
         // Verify My Submissions displays the active Cloudinary URL
         $subRes = $this->actingAs($this->staffer)->getJson('/api/staffer/my-submissions?status=pending');
         $subRes->assertOk();
         $found = collect($subRes->json('submissions'))->firstWhere('id', $draft->id);
         $this->assertNotNull($found);
-        $this->assertStringContainsString('the-lens/photos/replaced_cover.png', (string) $found['image']);
+        $this->assertStringContainsString('the-lens/staging/photos/replaced_cover.png', (string) $found['image']);
     }
 }
