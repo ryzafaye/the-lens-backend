@@ -80,7 +80,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
         Route::get('activity-logs', [OfficerController::class, 'activityLogs']);
         Route::get('profile-settings', [OfficerController::class, 'profileSettings']);
 
-        // Strictly gated: President, Executive Vice President, Secretary ONLY
+        // Strictly gated: President, Executive Vice President, Secretary, Associate Secretary ONLY
         Route::middleware(['role:account_manager'])->group(function () {
             Route::get('manage-accounts', [OfficerController::class, 'manageAccounts']);
             Route::post('manage-accounts', [OfficerController::class, 'storeAccount']);

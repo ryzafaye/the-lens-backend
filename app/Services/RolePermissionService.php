@@ -55,6 +55,7 @@ class RolePermissionService
         'President',
         'Executive Vice President',
         'Secretary',
+        'Associate Secretary',
     ];
 
     /**

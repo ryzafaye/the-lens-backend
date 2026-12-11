@@ -1054,7 +1054,7 @@ class OfficerController extends Controller
     }
 
     // ------------------------------------------------------------------
-    // Account / User Management (President, EVP, Secretary ONLY)
+    // Account / User Management (President, EVP, Secretary, Associate Secretary ONLY)
     // ------------------------------------------------------------------
 
     public function manageAccounts(): JsonResponse
@@ -1444,7 +1444,7 @@ class OfficerController extends Controller
     protected function authorizeAccountManager(): void
     {
         if (!RolePermissionService::canManageAccounts(Auth::user())) {
-            abort(403, 'Access Denied: Only President, Executive Vice President, and Secretary can manage accounts.');
+            abort(403, 'Access Denied: Only President, Executive Vice President, Secretary, and Associate Secretary can manage accounts.');
         }
     }
 
