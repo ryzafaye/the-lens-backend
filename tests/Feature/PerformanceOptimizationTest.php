@@ -126,7 +126,7 @@ class PerformanceOptimizationTest extends TestCase
             'published_at' => now(),
         ]);
 
-        $response = $this->getJson('/api/pages/public/home');
+        $response = $this->getJson('/api/public/home');
         $response->assertStatus(200)
             ->assertJsonStructure([
                 'props' => [

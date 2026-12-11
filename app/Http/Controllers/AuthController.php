@@ -8,57 +8,6 @@ use Illuminate\Support\Facades\RateLimiter;
 
 class AuthController extends Controller
 {
-    public function showLogin()
-    {
-        return view('login');
-    }
-
-    public function getUserRoleName($user): string
-    {
-        if (!$user) {
-            return '';
-        }
-
-        // 1. Direct relationship object
-        if (is_object($user->role) && isset($user->role->role_name)) {
-            $name = trim((string) $user->role->role_name);
-            if (!empty($name)) {
-                return $name;
-            }
-        }
-
-        // 2. Direct string attribute on model (if role column exists)
-        $roleAttr = $user->getAttribute('role');
-        if (is_string($roleAttr) && !empty(trim($roleAttr))) {
-            return trim($roleAttr);
-        }
-
-        // 3. role_name attribute on model (e.g. from query join)
-        $roleNameAttr = $user->getAttribute('role_name');
-        if (is_string($roleNameAttr) && !empty(trim($roleNameAttr))) {
-            return trim($roleNameAttr);
-        }
-
-        // 4. Role relation as array
-        if (is_array($user->role) && !empty($user->role['role_name'])) {
-            return trim((string) $user->role['role_name']);
-        }
-
-        // 5. Query via role_id if relation was not loaded
-        if (!empty($user->role_id)) {
-            try {
-                $roleModel = \App\Models\Role::find($user->role_id);
-                if ($roleModel && !empty($roleModel->role_name)) {
-                    return trim((string) $roleModel->role_name);
-                }
-            } catch (\Throwable $e) {
-                // Ignore query error if DB unreachable
-            }
-        }
-
-        return '';
-    }
-
     public function resolvePortal($user): string
     {
         if (!$user) {
@@ -237,63 +186,6 @@ class AuthController extends Controller
 
         return response()->json([
             'user' => $this->formatUserData($user),
-        ]);
-    }
-
-    public function dashboardPage(Request $request)
-    {
-        /** @var \App\Models\User|null $user */
-        $user = Auth::user();
-        if (!$user) {
-            return response()->json([
-                'message' => 'Unauthenticated.',
-            ], 401);
-        }
-
-        if ($user->isDeactivated()) {
-            Auth::logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-
-            return response()->json([
-                'message' => 'Your account has been deactivated. Please contact an administrator.',
-            ], 403);
-        }
-
-        $defaultPortal = $this->resolvePortal($user);
-        $requestedPortal = strtolower(trim((string) $request->query('portal', '')));
-        if ($requestedPortal !== '' && $requestedPortal !== $defaultPortal) {
-            return response()->json([
-                'message' => 'You do not have permission to access this portal.',
-            ], 403);
-        }
-
-        $portal = $defaultPortal;
-
-        try {
-            $response = match ($portal) {
-                'officer' => app(\App\Http\Controllers\OfficerController::class)->dashboard(),
-                default => app(\App\Http\Controllers\StafferController::class)->dashboard(),
-            };
-            $data = $response instanceof \Illuminate\Http\JsonResponse ? (array) $response->getData(true) : [];
-        } catch (\Throwable $e) {
-            $data = [];
-        }
-
-        $props = array_merge([
-            'title' => ucfirst($portal) . ' Dashboard',
-            'portal' => $portal,
-        ], $data);
-
-        return response()->json([
-            'props' => $props,
-            'shared' => [
-                'auth' => [
-                    'user' => $this->formatUserData($user),
-                ],
-                'flash' => (object) [],
-                'errors' => (object) [],
-            ],
         ]);
     }
 }

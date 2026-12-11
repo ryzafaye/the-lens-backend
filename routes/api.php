@@ -25,20 +25,12 @@ Route::get('ping', function () {
     ]);
 })->middleware('web');
 
-Route::get('sanctum/csrf-cookie', function () {
-    return response()->json([
-        'status' => 'ok',
-        'csrf_token' => csrf_token(),
-    ]);
-})->middleware('web');
-
 // Auth endpoints (per-account 5-attempt/5-min lockout in AuthController + campus-Wi-Fi-safe IP burst cap)
 Route::post('login', [AuthController::class, 'login'])->middleware(['web', 'throttle:20,5']);
 Route::post('logout', [AuthController::class, 'logout'])->middleware('web');
 Route::get('user', [AuthController::class, 'user'])->middleware('web');
 Route::post('forgot-password', [PasswordResetController::class, 'forgotPassword'])->middleware(['web', 'throttle:5,1']);
 Route::post('reset-password', [PasswordResetController::class, 'resetPassword'])->middleware(['web', 'throttle:5,1']);
-Route::get('pages/dashboard', [AuthController::class, 'dashboardPage'])->middleware('web');
 
 // Authenticated editorial & shared profile routes
 Route::middleware(['web', 'auth', 'active'])->group(function () {
@@ -71,7 +63,6 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
         Route::delete('manage-articles/{id}', [OfficerController::class, 'destroyArticle']);
 
         Route::get('staffer-submissions', [OfficerController::class, 'stafferSubmissions']);
-        Route::get('submissions', [OfficerController::class, 'stafferSubmissions']);
         Route::match(['put', 'post'], 'staffer-submissions/{id}', [OfficerController::class, 'updateStafferSubmission']);
         Route::post('staffer-submissions/{id}/publish', [OfficerController::class, 'approveAndPublishSubmission']);
         Route::post('staffer-submissions/{id}/draft', [OfficerController::class, 'returnSubmissionToDraft']);
@@ -115,33 +106,6 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
 });
 
 // Public Reader Website Endpoints
-Route::prefix('pages/public')->middleware('web')->group(function () {
-    Route::middleware('throttle:120,1')->group(function () {
-        Route::get('home', [PublicController::class, 'apiHome']);
-        Route::get('search', [PublicController::class, 'apiSearch']);
-        Route::get('favorites', [PublicController::class, 'apiFavorites']);
-        Route::post('favorites', [PublicController::class, 'apiFavorites']);
-        Route::get('archive', [PublicController::class, 'apiArchives']);
-        Route::get('archives', [PublicController::class, 'apiArchives']);
-        Route::get('category/{category_slug}', [PublicController::class, 'apiCategory']);
-        Route::get('article/{article_slug}', [PublicController::class, 'apiArticle']);
-        Route::get('author/{author_id}', [PublicController::class, 'apiAuthor']);
-        Route::get('officers', [PublicController::class, 'apiOfficers']);
-        Route::get('members', [PublicController::class, 'apiMembers']);
-        Route::get('transparency', [PublicController::class, 'apiTransparency']);
-    });
-
-    Route::middleware('throttle:public-engagement')->group(function () {
-        Route::post('articles/{slug}/view', [PublicController::class, 'recordView']);
-        Route::post('article/{id}/like', [PublicController::class, 'like']);
-        Route::post('articles/{slug}/favorite', [PublicController::class, 'favorite']);
-    });
-
-    Route::post('article/{id}/share', [PublicController::class, 'share'])->middleware('throttle:public-share');
-
-    Route::post('feedback', [PublicController::class, 'submitFeedback'])->middleware('throttle:public-forms');
-});
-
 Route::prefix('public')->middleware('web')->group(function () {
     Route::middleware('throttle:120,1')->group(function () {
         Route::get('home', [PublicController::class, 'apiHome']);
@@ -168,7 +132,3 @@ Route::prefix('public')->middleware('web')->group(function () {
 
     Route::post('feedback', [PublicController::class, 'submitFeedback'])->middleware('throttle:public-forms');
 });
-
-Route::post('csrf-test', function () {
-    return response()->json(['status' => 'CSRF token accepted']);
-})->middleware('web');

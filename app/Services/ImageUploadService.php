@@ -249,12 +249,4 @@ class ImageUploadService
 
         return !empty($publicId) ? rawurldecode($publicId) : null;
     }
-
-    /**
-     * Get underlying Cloudinary instance.
-     */
-    public function getCloudinary(): Cloudinary
-    {
-        return $this->cloudinary;
-    }
 }

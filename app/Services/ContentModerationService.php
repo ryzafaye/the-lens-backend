@@ -59,14 +59,6 @@ class ContentModerationService
     ];
 
     /**
-     * Check whether the provided text violates the moderation policy.
-     */
-    public function containsProhibitedContent(?string $text): bool
-    {
-        return $this->detectViolation($text) !== null;
-    }
-
-    /**
      * Inspect text and return the first violation category ('hate_speech', 'threat', 'profanity') or null.
      */
     public function detectViolation(?string $text): ?string

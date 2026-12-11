@@ -76,15 +76,14 @@ class StafferRoleWorkflowTest extends TestCase
             ->assertJsonPath('user.permissions.canViewActivityLogs', false)
             ->assertJsonPath('user.permissions.canSubmitArticle', true);
 
-        // Staffer gets their own portal from pages/dashboard
+        // Staffer can access their own dashboard
         $this->actingAs($this->staffer)
-            ->getJson('/api/pages/dashboard')
-            ->assertOk()
-            ->assertJsonPath('props.portal', 'staffer');
+            ->getJson('/api/staffer/dashboard')
+            ->assertOk();
 
-        // Attempting portal=officer escalation must be rejected with 403
+        // Attempting officer dashboard access must be rejected with 403
         $this->actingAs($this->staffer)
-            ->getJson('/api/pages/dashboard?portal=officer')
+            ->getJson('/api/officer/dashboard')
             ->assertStatus(403);
     }
 

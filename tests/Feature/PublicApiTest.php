@@ -377,11 +377,6 @@ class PublicApiTest extends TestCase
             $this->assertArrayHasKey('board', $officer);
             $this->assertArrayHasKey('profile_picture_url', $officer);
         }
-
-        // Also test the /api/pages/public/officers route
-        $pagesResponse = $this->getJson('/api/pages/public/officers');
-        $pagesResponse->assertOk()
-            ->assertJsonPath('status', 'ok');
     }
 
     public function test_cors_allows_configured_frontend_url_and_supports_credentials(): void
