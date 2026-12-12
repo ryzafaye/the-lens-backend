@@ -60,7 +60,48 @@ class ImageUploadService
     }
 
     /**
-     * Upload an avatar to Cloudinary inside the the-lens/avatars folder.
+     * Resolve the base Cloudinary folder from CLOUDINARY_FOLDER config,
+     * falling back to APP_ENV (production -> the-lens/prod, otherwise -> the-lens/staging).
+     */
+    public static function getBaseFolder(): string
+    {
+        $configured = trim((string) config('cloudinary.folder', ''), "/ \t\n\r\0\x0B");
+        if ($configured !== '') {
+            return $configured;
+        }
+
+        $appEnv = strtolower(trim((string) config('app.env', 'local')));
+
+        return $appEnv === 'production' ? 'the-lens/prod' : 'the-lens/staging';
+    }
+
+    /**
+     * Resolve a Cloudinary upload folder prefixed with the active environment base folder
+     * (e.g. avatars -> the-lens/staging/avatars or the-lens/prod/avatars).
+     */
+    public static function resolveFolder(string $subfolder): string
+    {
+        $baseFolder = self::getBaseFolder();
+        $clean = trim($subfolder, "/ \t\n\r\0\x0B");
+
+        if ($clean === '' || $clean === $baseFolder) {
+            return $baseFolder;
+        }
+
+        if (str_starts_with($clean, $baseFolder . '/')) {
+            return $clean;
+        }
+
+        // Normalize legacy "the-lens/<subfolder>" paths into "<baseFolder>/<subfolder>"
+        if (str_starts_with($clean, 'the-lens/')) {
+            $clean = ltrim(substr($clean, strlen('the-lens/')), '/');
+        }
+
+        return $clean === '' ? $baseFolder : "{$baseFolder}/{$clean}";
+    }
+
+    /**
+     * Upload an avatar to Cloudinary inside the environment-scoped avatars folder.
      *
      * @param UploadedFile|string $file
      * @param array<string, mixed> $options
@@ -68,18 +109,18 @@ class ImageUploadService
      */
     public function uploadAvatar(UploadedFile|string $file, array $options = []): array
     {
-        return $this->uploadImage($file, 'the-lens/avatars', $options);
+        return $this->uploadImage($file, self::resolveFolder('avatars'), $options);
     }
 
     /**
-     * Upload an image to Cloudinary in the specified folder.
+     * Upload an image to Cloudinary in the specified folder (automatically prefixed with base folder).
      *
      * @param UploadedFile|string $file
-     * @param string $folder
+     * @param string|null $folder
      * @param array<string, mixed> $options
      * @return array{secure_url: string, public_id: string, url: string}
      */
-    public function uploadImage(UploadedFile|string $file, string $folder = 'the-lens/avatars', array $options = []): array
+    public function uploadImage(UploadedFile|string $file, ?string $folder = null, array $options = []): array
     {
         $filePath = $file instanceof UploadedFile ? $file->getRealPath() : $file;
 
@@ -87,9 +128,11 @@ class ImageUploadService
             throw new InvalidArgumentException('Invalid file path or UploadedFile provided.');
         }
 
+        $resolvedFolder = self::resolveFolder($folder ?? 'avatars');
+
         $params = array_merge([
-            'folder' => $folder,
-            'asset_folder' => $folder,
+            'folder' => $resolvedFolder,
+            'asset_folder' => $resolvedFolder,
             'resource_type' => 'image',
             'overwrite' => true,
         ], $options);
@@ -115,9 +158,9 @@ class ImageUploadService
      */
     public function deleteImage(?string $publicId = null, ?string $fallbackUrl = null): bool
     {
-        $targetPublicId = $publicId;
+        $targetPublicId = $publicId !== null ? trim($publicId, "/ \t\n\r\0\x0B") : null;
 
-        // If publicId is null, attempt to extract it from the fallback URL
+        // If publicId is null/empty, attempt to extract it from the fallback URL
         if (empty($targetPublicId) && !empty($fallbackUrl)) {
             $targetPublicId = $this->extractPublicIdFromUrl($fallbackUrl);
         }
@@ -176,14 +219,19 @@ class ImageUploadService
                 continue;
             }
 
-            // Check if segment is version number (e.g. v1234567890 or v1)
-            if (!$foundVersion && preg_match('/^v\d+$/', $segment)) {
+            // Skip optional Cloudinary URL signature segment (e.g. s--AbCdEfGh--) before public_id
+            if (!$foundVersion && empty($publicIdSegments) && preg_match('/^s--[^\/]+--$/', $segment)) {
+                continue;
+            }
+
+            // Check if segment is version number (e.g. v1234567890 or v1) before public_id starts
+            if (!$foundVersion && empty($publicIdSegments) && preg_match('/^v\d+$/', $segment)) {
                 $foundVersion = true;
                 continue;
             }
 
-            // If before version, check if it's a transformation segment (e.g. c_fill,w_300, etc.)
-            if (!$foundVersion && (str_contains($segment, ',') || preg_match('/^[a-z]{1,3}_/', $segment))) {
+            // Skip leading transformation segments (e.g. c_fill,w_300 or f_auto) before version/public_id
+            if (!$foundVersion && empty($publicIdSegments) && (str_contains($segment, ',') || preg_match('/^[a-z]{1,3}_/', $segment))) {
                 continue;
             }
 
@@ -200,13 +248,5 @@ class ImageUploadService
         $publicId = preg_replace('/\.[^.\/]+$/', '', $rawPublicId);
 
         return !empty($publicId) ? rawurldecode($publicId) : null;
-    }
-
-    /**
-     * Get underlying Cloudinary instance.
-     */
-    public function getCloudinary(): Cloudinary
-    {
-        return $this->cloudinary;
     }
 }

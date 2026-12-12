@@ -150,16 +150,18 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $president = User::where('student_number', '2026-00001-BN-0')->firstOrFail();
         $evp = User::where('student_number', '2026-00002-BN-0')->firstOrFail();
         $secretary = User::where('student_number', '2026-00003-BN-0')->firstOrFail();
+        $associateSecretary = User::whereHas('role', fn ($q) => $q->where('role_name', 'Associate Secretary'))->firstOrFail();
         $treasurer = User::where('student_number', '2026-00006-BN-0')->firstOrFail();
         $auditor = User::where('student_number', '2026-00007-BN-0')->firstOrFail();
         $eic = User::where('student_number', '2026-00010-BN-0')->firstOrFail();
         $aeic = User::where('student_number', '2026-00011-BN-0')->firstOrFail();
         $mpcHead = User::where('student_number', '2026-00017-BN-0')->firstOrFail();
 
-        // Account Management: Pres, EVP, Secretary ONLY
+        // Account Management: Pres, EVP, Secretary, Associate Secretary ONLY
         $this->actingAs($president)->getJson('/api/officer/manage-accounts')->assertStatus(200);
         $this->actingAs($evp)->getJson('/api/officer/manage-accounts')->assertStatus(200);
         $this->actingAs($secretary)->getJson('/api/officer/manage-accounts')->assertStatus(200);
+        $this->actingAs($associateSecretary)->getJson('/api/officer/manage-accounts')->assertStatus(200);
         $this->actingAs($eic)->getJson('/api/officer/manage-accounts')->assertStatus(403);
         $this->actingAs($treasurer)->getJson('/api/officer/manage-accounts')->assertStatus(403);
 

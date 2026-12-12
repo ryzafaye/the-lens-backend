@@ -65,6 +65,75 @@ class Article extends Model
     }
 
     /**
+     * Converts stylized Unicode characters (Mathematical Alphanumeric, Letterlike,
+     * Fullwidth Latin, Small Caps, Enclosed/Squared letters used by Facebook/Messenger
+     * font generators) back to plain ASCII so articles always render in the site's system font.
+     */
+    public static function normalizeStylizedUnicode(?string $text): string
+    {
+        if ($text === null || $text === '') {
+            return '';
+        }
+
+        static $charMap = [
+            "\u{2102}" => 'C', "\u{210A}" => 'g', "\u{210B}" => 'H', "\u{210C}" => 'H', "\u{210D}" => 'H',
+            "\u{210E}" => 'h', "\u{210F}" => 'h', "\u{2110}" => 'I', "\u{2111}" => 'I', "\u{2112}" => 'L',
+            "\u{2113}" => 'l', "\u{2115}" => 'N', "\u{2119}" => 'P', "\u{211A}" => 'Q', "\u{211B}" => 'R',
+            "\u{211C}" => 'R', "\u{211D}" => 'R', "\u{2124}" => 'Z', "\u{2128}" => 'Z', "\u{212C}" => 'B',
+            "\u{212D}" => 'C', "\u{212F}" => 'e', "\u{2130}" => 'E', "\u{2131}" => 'F', "\u{2133}" => 'M',
+            "\u{2134}" => 'o',
+            // Popular Facebook / Messenger "Small Caps" generator characters
+            "\u{1D00}" => 'a', "\u{0299}" => 'b', "\u{1D04}" => 'c', "\u{1D05}" => 'd', "\u{1D07}" => 'e',
+            "\u{A730}" => 'f', "\u{0262}" => 'g', "\u{029C}" => 'h', "\u{026A}" => 'i', "\u{1D0A}" => 'j',
+            "\u{1D0B}" => 'k', "\u{029F}" => 'l', "\u{1D0D}" => 'm', "\u{0274}" => 'n', "\u{1D0F}" => 'o',
+            "\u{1D18}" => 'p', "\u{A7AF}" => 'q', "\u{0280}" => 'r', "\u{A731}" => 's', "\u{1D1B}" => 't',
+            "\u{1D1C}" => 'u', "\u{1D20}" => 'v', "\u{1D21}" => 'w', "\u{028F}" => 'y', "\u{1D22}" => 'z',
+            "\u{3000}" => ' ',
+        ];
+
+        // Fast-path: pure ASCII strings need no character-by-character scan
+        if (!preg_match('/[^\x00-\x7F]/', $text)) {
+            return $text;
+        }
+
+        $chars = preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        if (!is_array($chars)) {
+            return $text;
+        }
+
+        $out = '';
+        foreach ($chars as $ch) {
+            if (isset($charMap[$ch])) {
+                $out .= $charMap[$ch];
+                continue;
+            }
+            $cp = mb_ord($ch, 'UTF-8');
+            if ($cp >= 0x1D400 && $cp <= 0x1D6A3) {
+                $offset = ($cp - 0x1D400) % 52;
+                $out .= chr($offset < 26 ? 65 + $offset : 97 + ($offset - 26));
+            } elseif ($cp >= 0x1D7CE && $cp <= 0x1D7FF) {
+                $out .= chr(48 + (($cp - 0x1D7CE) % 10));
+            } elseif ($cp >= 0xFF01 && $cp <= 0xFF5E) {
+                $out .= chr($cp - 0xFEE0);
+            } elseif ($cp >= 0x24B6 && $cp <= 0x24CF) {
+                $out .= chr(65 + ($cp - 0x24B6));
+            } elseif ($cp >= 0x24D0 && $cp <= 0x24E9) {
+                $out .= chr(97 + ($cp - 0x24D0));
+            } elseif ($cp >= 0x1F130 && $cp <= 0x1F149) {
+                $out .= chr(65 + ($cp - 0x1F130));
+            } elseif ($cp >= 0x1F150 && $cp <= 0x1F169) {
+                $out .= chr(65 + ($cp - 0x1F150));
+            } elseif ($cp >= 0x1F170 && $cp <= 0x1F189) {
+                $out .= chr(65 + ($cp - 0x1F170));
+            } else {
+                $out .= $ch;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Sanitizes article body content to store clean HTML with safe formatting,
      * preserving indentations and alignments (center, right, justify, left),
      * lists (<ul>, <ol>, <li>), headings (<h2>, <h3>, <h4>), blockquotes,
@@ -77,7 +146,7 @@ class Article extends Model
             return '';
         }
 
-        $text = $content;
+        $text = static::normalizeStylizedUnicode($content);
 
         // 1. Strip dangerous tags, event handlers, and unsafe URL protocols
         $text = preg_replace('/<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1>/i', '', $text);
@@ -181,6 +250,15 @@ class Article extends Model
         $text = preg_replace('/\n{3,}/', "\n\n", $text);
 
         return trim($text);
+    }
+
+    /**
+     * Mutator to ensure article title never retains stylized Facebook/Messenger Unicode fonts.
+     */
+    public function setTitleAttribute($value): void
+    {
+        $normalized = static::normalizeStylizedUnicode(is_string($value) ? $value : (string) $value);
+        $this->attributes['title'] = trim((string) preg_replace('/[\r\n]+/', ' ', $normalized));
     }
 
     /**

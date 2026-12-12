@@ -22,14 +22,6 @@ Route::get('/', function () {
     ]);
 })->name('home');
 
-// Sanctum CSRF Cookie Endpoint for SPA Authentication
-Route::get('/sanctum/csrf-cookie', function () {
-    return response()->json([
-        'status' => 'ok',
-        'csrf_token' => csrf_token(),
-    ]);
-});
-
 // Fallback for undefined web routes
 Route::fallback(function () {
     return response()->json([
