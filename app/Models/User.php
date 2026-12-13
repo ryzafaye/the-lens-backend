@@ -37,11 +37,27 @@ class User extends Authenticatable
      *
      * @var list<string>
      */
+    public const NOTIF_PREF_PUP_WEBMAIL = 'pup_webmail';
+    public const NOTIF_PREF_PERSONAL_EMAIL = 'personal_email';
+
+    /**
+     * Allowed official PUP webmail domain suffixes (case-insensitive).
+     *
+     * @var list<string>
+     */
+    public const PUP_WEBMAIL_DOMAINS = [
+        '@iskolarngbayan.pup.edu.ph',
+        '@pup.edu.ph',
+    ];
+
     protected $fillable = [
         'role_id',
         'student_number',
         'full_name',
+        'pup_webmail',
         'email',
+        'personal_email',
+        'notification_email_preference',
         'password',
         'profile_picture_url',
         'profile_picture_public_id',
@@ -122,6 +138,61 @@ class User extends Authenticatable
     }
 
     /**
+     * Check whether an email belongs to an official PUP webmail domain.
+     */
+    public static function isPupWebmail(?string $email): bool
+    {
+        $normalized = strtolower(trim((string) ($email ?? '')));
+        if ($normalized === '' || filter_var($normalized, FILTER_VALIDATE_EMAIL) === false) {
+            return false;
+        }
+
+        foreach (self::PUP_WEBMAIL_DOMAINS as $suffix) {
+            if (str_ends_with($normalized, $suffix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Resolve the routine real-time notification email address based on the user's preference,
+     * safely falling back to PUP Webmail (`email`) when `personal_email` is empty.
+     */
+    public function resolveNotificationEmail(): string
+    {
+        $pref = strtolower(trim((string) ($this->notification_email_preference ?? self::NOTIF_PREF_PUP_WEBMAIL)));
+        $personal = strtolower(trim((string) ($this->personal_email ?? '')));
+
+        if (
+            $pref === self::NOTIF_PREF_PERSONAL_EMAIL
+            && $personal !== ''
+            && filter_var($personal, FILTER_VALIDATE_EMAIL) !== false
+        ) {
+            return $personal;
+        }
+
+        return strtolower(trim((string) ($this->email ?? '')));
+    }
+
+    /**
+     * Resolve the optional CC address for automated scheduled digests (Weekly/Monthly/Yearly).
+     * Always dual-delivers when a distinct valid personal_email is set.
+     */
+    public function getDigestCcEmail(): ?string
+    {
+        $personal = strtolower(trim((string) ($this->personal_email ?? '')));
+        $primary = strtolower(trim((string) ($this->email ?? '')));
+
+        if ($personal !== '' && $personal !== $primary && filter_var($personal, FILTER_VALIDATE_EMAIL) !== false) {
+            return $personal;
+        }
+
+        return null;
+    }
+
+    /**
      * Determine if the user account is deactivated.
      */
     public function isDeactivated(): bool
@@ -135,6 +206,26 @@ class User extends Authenticatable
     public function isActive(): bool
     {
         return !$this->isDeactivated();
+    }
+
+    public function getEmailAttribute(): ?string
+    {
+        return $this->attributes['pup_webmail'] ?? null;
+    }
+
+    public function setEmailAttribute($value): void
+    {
+        $this->attributes['pup_webmail'] = $value;
+    }
+
+    public function getEmailForPasswordReset(): string
+    {
+        return (string) ($this->attributes['pup_webmail'] ?? '');
+    }
+
+    public function routeNotificationForMail($notification = null): string
+    {
+        return (string) ($this->attributes['pup_webmail'] ?? '');
     }
 
     public function getAvatarAttribute()

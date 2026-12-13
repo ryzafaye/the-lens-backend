@@ -693,8 +693,11 @@ class PublicController extends Controller
             ];
         };
 
-        $coverUploaderName = $article->coverImage?->uploader?->full_name
-            ?: ($article->coverImage?->artist_name !== 'Unknown Artist' ? $article->coverImage?->artist_name : null);
+        $customCoverCredit = trim((string) ($article->coverImage?->credit ?? ''));
+        $coverUploaderName = $customCoverCredit !== ''
+            ? $customCoverCredit
+            : ($article->coverImage?->uploader?->full_name
+                ?: ($article->coverImage?->artist_name !== 'Unknown Artist' ? $article->coverImage?->artist_name : null));
 
         $resolvedAuthors = $article->resolvedAuthors()->map(fn (User $u) => [
             'id' => $u->id,
@@ -885,19 +888,47 @@ class PublicController extends Controller
     }
 
     /**
-     * Record a share / copy link event for an article.
+     * Resolve a campus-Wi-Fi-safe device hash combining the real client IP (via TrustProxies)
+     * with the persistent frontend X-Device-Id UUID (falling back to X-Visitor-Id or User-Agent).
      */
-    public function share(int|string $id): JsonResponse
+    protected function resolveDeviceHash(Request $request): string
+    {
+        $deviceId = trim((string) (
+            $request->header('X-Device-Id')
+            ?: $request->header('X-Visitor-Id')
+            ?: $request->input('device_id')
+            ?: $request->input('visitor_id', '')
+        ));
+
+        $deviceToken = $deviceId !== ''
+            ? substr($deviceId, 0, 128)
+            : substr((string) $request->userAgent(), 0, 255);
+
+        return hash('sha256', (string) $request->ip() . '|' . $deviceToken);
+    }
+
+    /**
+     * Record a deduplicated share / copy link event for an article (1 share / 60 min per article per device).
+     */
+    public function share(Request $request, int|string $id): JsonResponse
     {
         $article = Article::select(['id', 'slug', 'shares'])->findOrFail($id);
-        DB::table('articles')->where('id', $article->id)->increment('shares');
+        $currentShares = (int) ($article->shares ?? 0);
 
-        $freshShares = (int) DB::table('articles')->where('id', $article->id)->value('shares');
-        $this->patchCachedArticleMetric($article, 'shares', $freshShares);
+        $deviceHash = $this->resolveDeviceHash($request);
+        $lockKey = "article_share:{$article->id}:{$deviceHash}";
+        $counted = Cache::add($lockKey, 1, now()->addMinutes(60));
+
+        if ($counted) {
+            DB::table('articles')->where('id', $article->id)->increment('shares');
+            $currentShares = (int) DB::table('articles')->where('id', $article->id)->value('shares');
+            $this->patchCachedArticleMetric($article, 'shares', $currentShares);
+        }
 
         return response()->json([
             'success' => true,
-            'shares' => $freshShares,
+            'shares' => $currentShares,
+            'counted' => $counted,
         ]);
     }
 
@@ -934,7 +965,7 @@ class PublicController extends Controller
     }
 
     /**
-     * Record a deduplicated public article view (30-minute per-visitor cooldown, bot-filtered).
+     * Record a deduplicated public article view (60-minute per-device cooldown, bot-filtered).
      */
     public function recordView(Request $request, string $slug): JsonResponse
     {
@@ -964,12 +995,9 @@ class PublicController extends Controller
             ]);
         }
 
-        $visitorId = trim((string) ($request->header('X-Visitor-Id') ?: $request->input('visitor_id', '')));
-        $visitorId = substr($visitorId, 0, 128);
-        $visitorHash = hash('sha256', (string) $request->ip() . '|' . substr((string) $request->userAgent(), 0, 255) . '|' . $visitorId);
-
-        $lockKey = "article_view:{$article->id}:{$visitorHash}";
-        $counted = Cache::add($lockKey, 1, now()->addMinutes(30));
+        $deviceHash = $this->resolveDeviceHash($request);
+        $lockKey = "article_view:{$article->id}:{$deviceHash}";
+        $counted = Cache::add($lockKey, 1, now()->addMinutes(60));
 
         if ($counted) {
             DB::table('articles')->where('id', $article->id)->increment('views');

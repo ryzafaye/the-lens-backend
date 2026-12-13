@@ -38,9 +38,10 @@ class AppServiceProvider extends ServiceProvider
             return new BrevoApiTransport($config['key'] ?? config('services.brevo.key'));
         });
 
-        // Campus-Wi-Fi-friendly API rate limiters (composite IP + visitor/device key + generous IP burst cap)
+        // Campus-Wi-Fi-friendly API rate limiters (composite IP + device/visitor key + generous IP burst cap)
         $visitorKey = function (Request $request): string {
-            $device = trim((string) $request->header('X-Visitor-Id')) ?: substr((string) $request->userAgent(), 0, 80);
+            $device = trim((string) ($request->header('X-Device-Id') ?: $request->header('X-Visitor-Id')))
+                ?: substr((string) $request->userAgent(), 0, 80);
             return (string) $request->ip() . '|' . $device;
         };
 
@@ -65,12 +66,17 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        // Point password reset links directly to the Vue SPA
+        // Point password reset links directly to the Vue SPA (supports User and AnonymousNotifiable for personal_email)
         ResetPassword::createUrlUsing(function (object $notifiable, string $token): string {
             $frontendUrl = rtrim((string) config('app.frontend_url', 'http://localhost:5173'), '/');
-            $email = method_exists($notifiable, 'getEmailForPasswordReset')
-                ? $notifiable->getEmailForPasswordReset()
-                : ($notifiable->email ?? '');
+            if ($notifiable instanceof \Illuminate\Notifications\AnonymousNotifiable) {
+                $routeMail = $notifiable->routeNotificationFor('mail');
+                $email = is_string($routeMail) ? $routeMail : '';
+            } elseif (method_exists($notifiable, 'getEmailForPasswordReset')) {
+                $email = $notifiable->getEmailForPasswordReset();
+            } else {
+                $email = $notifiable->email ?? '';
+            }
 
             return $frontendUrl . '/reset-password?token=' . urlencode($token) . '&email=' . urlencode((string) $email);
         });

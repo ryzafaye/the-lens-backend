@@ -79,7 +79,8 @@ class ArticleImageService
         UploadedFile|string $fileOrData,
         ?int $approvedById = null,
         string $status = 'approved',
-        ?string $title = null
+        ?string $title = null,
+        ?string $credit = null
     ): ArticleImage {
         $uploaded = $this->uploadAsset($fileOrData, 'photo');
 
@@ -93,11 +94,14 @@ class ArticleImageService
             $cleanTitle = trim((string) $base);
         }
 
+        $cleanCredit = trim((string) ($credit ?? ''));
+
         return ArticleImage::create([
             'article_id' => $article->id,
             'uploader_id' => $uploader->id,
             'approved_by' => $approvedById,
             'title' => $cleanTitle !== '' ? $cleanTitle : ($article->title ?: 'Article Cover'),
+            'credit' => $cleanCredit !== '' ? $cleanCredit : null,
             'image_type' => 'photo',
             'status' => $status,
             'file_url' => $uploaded['file_url'],
@@ -109,8 +113,13 @@ class ArticleImageService
     /**
      * Update credit/uploader or title on the active cover image without re-uploading the file.
      */
-    public function updateCoverMetadata(Article $article, ?int $uploaderId = null, ?string $title = null): void
-    {
+    public function updateCoverMetadata(
+        Article $article,
+        ?int $uploaderId = null,
+        ?string $title = null,
+        ?string $credit = null,
+        bool $updateCredit = false
+    ): void {
         $cover = ArticleImage::where('article_id', $article->id)
             ->where('is_cover', true)
             ->latest('id')
@@ -129,6 +138,14 @@ class ArticleImageService
             $cleanTitle = trim($title);
             if ($cleanTitle !== '' && $cover->title !== $cleanTitle) {
                 $cover->title = $cleanTitle;
+                $dirty = true;
+            }
+        }
+        if ($updateCredit) {
+            $cleanCredit = trim((string) ($credit ?? ''));
+            $nextCredit = $cleanCredit !== '' ? $cleanCredit : null;
+            if ($cover->credit !== $nextCredit) {
+                $cover->credit = $nextCredit;
                 $dirty = true;
             }
         }

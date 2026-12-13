@@ -23,7 +23,7 @@ class ProfileUpdateEmailTest extends TestCase
             'role_id' => $role->id,
             'full_name' => 'Jane Doe',
             'student_number' => '2023-00001-BN-0',
-            'email' => 'jane.doe@example.com',
+            'email' => 'jane.doe@iskolarngbayan.pup.edu.ph',
             'password' => bcrypt('password123'),
         ]);
     }
@@ -33,21 +33,21 @@ class ProfileUpdateEmailTest extends TestCase
         $response = $this->actingAs($this->user)->postJson('/api/profile/update-info', [
             'full_name' => 'Jane Doe Updated',
             'student_number' => '2023-00001-BN-0',
-            'email' => 'jane.updated@example.com',
+            'email' => 'jane.updated@iskolarngbayan.pup.edu.ph',
         ]);
 
         $response->assertStatus(200)
             ->assertJson([
                 'message' => 'Profile updated successfully',
                 'user' => [
-                    'email' => 'jane.updated@example.com',
+                    'email' => 'jane.updated@iskolarngbayan.pup.edu.ph',
                     'full_name' => 'Jane Doe Updated',
                 ],
             ]);
 
         $this->assertDatabaseHas('users', [
             'id' => $this->user->id,
-            'email' => 'jane.updated@example.com',
+            'pup_webmail' => 'jane.updated@iskolarngbayan.pup.edu.ph',
         ]);
     }
 
@@ -69,14 +69,14 @@ class ProfileUpdateEmailTest extends TestCase
             'role_id' => $this->user->role_id,
             'student_number' => '2023-00002-BN-0',
             'full_name' => 'Other User',
-            'email' => 'taken@example.com',
+            'email' => 'taken@iskolarngbayan.pup.edu.ph',
             'password' => bcrypt('password123'),
         ]);
 
         $response = $this->actingAs($this->user)->postJson('/api/profile/update-info', [
             'full_name' => 'Jane Doe',
             'student_number' => '2023-00001-BN-0',
-            'email' => 'taken@example.com',
+            'email' => 'taken@iskolarngbayan.pup.edu.ph',
         ]);
 
         $response->assertStatus(422)
@@ -88,14 +88,14 @@ class ProfileUpdateEmailTest extends TestCase
         $response = $this->actingAs($this->user)->postJson('/api/profile/update-info', [
             'full_name' => 'Jane Doe Name Only',
             'student_number' => '2023-00001-BN-0',
-            'email' => 'jane.doe@example.com',
+            'email' => 'jane.doe@iskolarngbayan.pup.edu.ph',
         ]);
 
         $response->assertStatus(200)
             ->assertJson([
                 'message' => 'Profile updated successfully',
                 'user' => [
-                    'email' => 'jane.doe@example.com',
+                    'email' => 'jane.doe@iskolarngbayan.pup.edu.ph',
                 ],
             ]);
     }

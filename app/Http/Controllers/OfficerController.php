@@ -495,6 +495,7 @@ class OfficerController extends Controller
             'content' => $isDraft ? 'nullable|string' : 'required|string',
             'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
             'cover_title' => 'nullable|string|max:255',
+            'cover_credit' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
             'remove_cover' => 'nullable|boolean',
             'is_featured' => 'nullable|boolean',
@@ -578,6 +579,8 @@ class OfficerController extends Controller
 
         $coverUploaderId = $request->filled('cover_uploader_id') ? (int) $request->input('cover_uploader_id') : null;
         $coverTitle = $request->has('cover_title') ? (string) $request->input('cover_title', '') : null;
+        $hasCoverCredit = $request->has('cover_credit');
+        $coverCredit = $hasCoverCredit ? (string) $request->input('cover_credit', '') : null;
 
         if ($request->hasFile('cover_image')) {
             $coverUploader = ($coverUploaderId ? User::find($coverUploaderId) : null) ?? $officer;
@@ -587,10 +590,11 @@ class OfficerController extends Controller
                 $request->file('cover_image'),
                 null,
                 'approved',
-                $coverTitle
+                $coverTitle,
+                $coverCredit
             );
-        } elseif ($coverUploaderId !== null || $coverTitle !== null) {
-            $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle);
+        } elseif ($coverUploaderId !== null || $coverTitle !== null || $hasCoverCredit) {
+            $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle, $coverCredit, $hasCoverCredit);
         }
 
         if (!$isDraft && $request->boolean('is_featured')) {
@@ -932,6 +936,12 @@ class OfficerController extends Controller
         Article::clearArticleCaches($article);
         $article->load(['category', 'user.role', 'authors:id,full_name', 'approver:id,full_name', 'coverImage.uploader']);
 
+        /** @var User|null $approverUser */
+        $approverUser = $request->user() ?? Auth::user();
+        if ($approverUser) {
+            app(\App\Services\ArticleNotificationService::class)->notifyStafferArticlePublished($article, $approverUser);
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Staffer submission approved and published.',
@@ -968,6 +978,12 @@ class OfficerController extends Controller
         $article->save();
         ActivityLog::logAction($request->user()?->id ?? Auth::id(), 'Returned for Revision', $article);
         Article::clearArticleCaches($article);
+
+        /** @var User|null $reviewerUser */
+        $reviewerUser = $request->user() ?? Auth::user();
+        if ($reviewerUser) {
+            app(\App\Services\ArticleNotificationService::class)->notifyStafferNeedsRevision($article, $reviewerUser, $remarks);
+        }
 
         return response()->json([
             'success' => true,
@@ -1101,9 +1117,11 @@ class OfficerController extends Controller
             $roleId = $roleObj?->id;
         }
 
+        $cleanPersonalEmail = strtolower(trim((string) ($request->input('personal_email') ?? $request->input('personalEmail') ?? '')));
         $request->merge([
             'role_id' => $roleId,
             'email' => strtolower(trim((string) $request->input('email', ''))),
+            'personal_email' => $cleanPersonalEmail !== '' ? $cleanPersonalEmail : null,
         ]);
 
         $allowedRoleIds = Role::whereIn('role_name', RolePermissionService::ALL_ROLES)->pluck('id')->all();
@@ -1120,9 +1138,48 @@ class OfficerController extends Controller
                 'string',
                 'email:rfc',
                 'max:255',
-                'unique:users,email',
+                'unique:users,pup_webmail',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (!User::isPupWebmail((string) $value)) {
+                        $fail('PUP Webmail must end in @iskolarngbayan.pup.edu.ph');
+                    }
+                },
             ],
-            'full_name' => 'required|string|max:255',
+            'personal_email' => [
+                'nullable',
+                'string',
+                'email:rfc',
+                'max:255',
+                'unique:users,personal_email',
+                'different:email',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = strtolower(trim((string) $value));
+                    if ($clean !== '' && User::isPupWebmail($clean)) {
+                        $fail('Personal email cannot use a PUP webmail domain.');
+                    }
+                },
+            ],
+            'notification_email_preference' => [
+                'nullable',
+                'string',
+                'in:pup_webmail,personal_email',
+                function (string $attribute, mixed $value, \Closure $fail) use ($cleanPersonalEmail): void {
+                    if ($value === User::NOTIF_PREF_PERSONAL_EMAIL && $cleanPersonalEmail === '') {
+                        $fail('Personal email is required when selecting Personal Email for notifications.');
+                    }
+                },
+            ],
+            'full_name' => [
+                'required',
+                'string',
+                'max:255',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $normalized = mb_strtolower(trim((string) $value), 'UTF-8');
+                    if ($normalized !== '' && User::whereRaw('LOWER(TRIM(full_name)) = ?', [$normalized])->exists()) {
+                        $fail('This full name is already registered to another account.');
+                    }
+                },
+            ],
             'role_id' => ['required', 'integer', function ($attr, $value, $fail) use ($allowedRoleIds) {
                 if (!in_array((int) $value, $allowedRoleIds, true)) {
                     $fail('The selected role is invalid.');
@@ -1130,18 +1187,28 @@ class OfficerController extends Controller
             }],
         ], [
             'student_number.required' => 'Student number is required.',
-            'student_number.regex' => 'The student number format must be YEAR-5DIGIT-BN-0 (e.g. 2026-00010-BN-0).',
+            'student_number.regex' => 'The student number format must be YEAR-00000-BN-0 (e.g. 2026-00010-BN-0).',
             'student_number.unique' => 'This student number is already registered to another account.',
-            'email.required' => 'Email address is required.',
-            'email.email' => 'Please enter a valid email address.',
-            'email.unique' => 'This email address is already registered to another account.',
+            'email.required' => 'PUP Webmail is required.',
+            'email.email' => 'Please enter a valid PUP Webmail address.',
+            'email.unique' => 'This PUP Webmail is already registered to another account.',
+            'personal_email.email' => 'Please enter a valid personal email address.',
+            'personal_email.unique' => 'This personal email is already registered to another account.',
+            'personal_email.different' => 'Personal email must be different from PUP Webmail.',
             'full_name.required' => 'Full name is required.',
             'role_id.required' => 'Please select a valid role.',
         ]);
 
+        $personalEmail = !empty($validated['personal_email']) ? strtolower(trim((string) $validated['personal_email'])) : null;
+        $notifPref = ($personalEmail !== null && ($validated['notification_email_preference'] ?? null) === User::NOTIF_PREF_PERSONAL_EMAIL)
+            ? User::NOTIF_PREF_PERSONAL_EMAIL
+            : User::NOTIF_PREF_PUP_WEBMAIL;
+
         $account = User::create([
             'student_number' => $validated['student_number'],
-            'email' => strtolower(trim($validated['email'])),
+            'pup_webmail' => strtolower(trim($validated['email'])),
+            'personal_email' => $personalEmail,
+            'notification_email_preference' => $notifPref,
             'full_name' => $validated['full_name'],
             'role_id' => $validated['role_id'],
             'password' => Hash::make('thelenspupBN0'),
@@ -1150,13 +1217,55 @@ class OfficerController extends Controller
         ]);
 
         $account->load('role');
+
+        $deactivatedIds = [];
+        $shouldDeactivateExisting = $request->boolean('deactivate_existing_role_holders', false);
+        $roleName = (string) ($account->role?->role_name ?? '');
+
+        if ($shouldDeactivateExisting && strcasecmp($roleName, RolePermissionService::STAFFER_ROLE) !== 0) {
+            $existingHolders = User::where('role_id', $account->role_id)
+                ->where('id', '!=', $account->id)
+                ->where('id', '!=', Auth::id())
+                ->where(function ($q) {
+                    $q->whereNull('account_status')
+                      ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
+                })
+                ->get();
+
+            foreach ($existingHolders as $oldHolder) {
+                $oldHolder->account_status = 'deactivated';
+                $oldHolder->save();
+                CachedEloquentUserProvider::clearCache($oldHolder->id);
+                ActivityLog::logAction(Auth::id(), 'Deactivated Account', $oldHolder);
+                $deactivatedIds[] = (string) $oldHolder->id;
+            }
+        }
+
         ActivityLog::logAction(Auth::id(), 'Created Account', $account, $account->role?->role_name);
         $this->clearAccountCaches();
 
+        // Always dispatch Welcome Email to the user's official PUP Webmail
+        try {
+            \Illuminate\Support\Facades\Mail::to($account->email)
+                ->send(new \App\Mail\WelcomeAccountMail($account, 'thelenspupBN0'));
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to dispatch welcome email on account creation.', [
+                'account_id' => $account->id,
+                'email' => $account->email,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        $deactivatedCount = count($deactivatedIds);
+        $message = $deactivatedCount > 0
+            ? 'Account created and previous officer account deactivated. Welcome credentials sent to PUP Webmail.'
+            : 'Account created successfully. Welcome credentials sent to PUP Webmail.';
+
         return response()->json([
             'success' => true,
-            'message' => 'Account created successfully. Default password is thelenspupBN0.',
+            'message' => $message,
             'officer' => $this->formatAccountUser($account),
+            'deactivated_ids' => $deactivatedIds,
         ]);
     }
 
@@ -1472,6 +1581,7 @@ class OfficerController extends Controller
             'category_id' => 'sometimes|integer|exists:categories,id',
             'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
             'cover_title' => 'nullable|string|max:255',
+            'cover_credit' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
             'remove_cover' => 'nullable|boolean',
             'author_id' => 'nullable|integer|exists:users,id',
@@ -1530,6 +1640,8 @@ class OfficerController extends Controller
 
         $coverUploaderId = $request->filled('cover_uploader_id') ? (int) $request->input('cover_uploader_id') : null;
         $coverTitle = $request->has('cover_title') ? (string) $request->input('cover_title', '') : null;
+        $hasCoverCredit = $request->has('cover_credit');
+        $coverCredit = $hasCoverCredit ? (string) $request->input('cover_credit', '') : null;
 
         if ($request->hasFile('cover_image')) {
             /** @var User $actor */
@@ -1541,10 +1653,11 @@ class OfficerController extends Controller
                 $request->file('cover_image'),
                 null,
                 'approved',
-                $coverTitle
+                $coverTitle,
+                $coverCredit
             );
-        } elseif ($coverUploaderId !== null || $coverTitle !== null) {
-            $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle);
+        } elseif ($coverUploaderId !== null || $coverTitle !== null || $hasCoverCredit) {
+            $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle, $coverCredit, $hasCoverCredit);
         }
     }
 
@@ -1635,8 +1748,9 @@ class OfficerController extends Controller
             'image' => $article->cover_url ?? '',
             'hasCover' => (bool) $article->cover_url,
             'coverTitle' => (string) ($article->coverImage?->title ?? ''),
+            'coverCredit' => trim((string) ($article->coverImage?->credit ?? '')) ?: null,
             'coverUploaderId' => $article->coverImage?->uploader_id ? (int) $article->coverImage->uploader_id : null,
-            'coverUploaderName' => $article->coverImage?->uploader?->full_name,
+            'coverUploaderName' => trim((string) ($article->coverImage?->credit ?? '')) ?: $article->coverImage?->uploader?->full_name,
         ];
     }
 
@@ -1647,6 +1761,10 @@ class OfficerController extends Controller
             'name' => $user->full_name,
             'studentNumber' => $user->student_number ?? '',
             'email' => $user->email ?? '',
+            'personalEmail' => $user->personal_email ?? '',
+            'personal_email' => $user->personal_email ?? null,
+            'notificationEmailPreference' => $user->notification_email_preference ?: User::NOTIF_PREF_PUP_WEBMAIL,
+            'notification_email_preference' => $user->notification_email_preference ?: User::NOTIF_PREF_PUP_WEBMAIL,
             'role' => $user->role?->role_name ?? 'Staffer',
             'role_id' => $user->role_id,
             'avatar' => $user->avatar_url ?? ($user->avatar ? asset($user->avatar) : asset('images/member-placeholder.svg')),

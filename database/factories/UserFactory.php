@@ -25,10 +25,13 @@ class UserFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => fake()->name(),
-            'email' => fake()->unique()->safeEmail(),
-            'email_verified_at' => now(),
+            'full_name' => fake()->name(),
+            'student_number' => sprintf('2026-%05d-BN-0', fake()->unique()->numberBetween(10000, 99999)),
+            'pup_webmail' => fake()->unique()->userName() . '@iskolarngbayan.pup.edu.ph',
+            'personal_email' => null,
+            'notification_email_preference' => User::NOTIF_PREF_PUP_WEBMAIL,
             'password' => static::$password ??= Hash::make('password'),
+            'account_status' => 'active',
             'remember_token' => Str::random(10),
         ];
     }
@@ -38,8 +41,6 @@ class UserFactory extends Factory
      */
     public function unverified(): static
     {
-        return $this->state(fn (array $attributes) => [
-            'email_verified_at' => null,
-        ]);
+        return $this->state(fn (array $attributes) => []);
     }
 }

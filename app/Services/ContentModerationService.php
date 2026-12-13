@@ -30,11 +30,30 @@ class ContentModerationService
      * @var list<string>
      */
     private const THREAT_PHRASES = [
-        'kill yourself', 'kill yourselves', 'go die', 'hope you die', 'i will kill you',
-        'ill kill you', 'im going to kill you', 'shoot up', 'bomb the school', 'bomb the campus',
-        'burn the campus', 'rape you', 'i will rape',
-        'mamatay ka na', 'mamatay kayo', 'papatayin kita', 'papatayin ko kayo',
-        'magpakamatay ka', 'patayin kita', 'patayin ka',
+        // English — death, self-harm, and severe violence threats
+        'kill yourself', 'kill yourselves', 'kys', 'go die', 'hope you die', 'wish you were dead',
+        'i will kill you', 'ill kill you', 'im going to kill you', 'gonna kill you', 'kill you all',
+        'i will hurt you', 'ill hurt you', 'im going to hurt you', 'gonna hurt you',
+        'beat you up', 'i will beat you', 'stab you', 'i will stab', 'shoot you', 'i will shoot',
+        'shoot up', 'school shooting', 'campus shooting',
+        'bomb threat', 'bomb the school', 'bomb the campus', 'plant a bomb', 'blow up the school', 'blow up the campus',
+        'burn the school', 'burn the campus', 'burn your house', 'set fire to the campus',
+        'rape you', 'i will rape', 'gonna rape', 'assault you',
+        'i know where you live', 'we know where you live', 'watch your back', 'hunt you down',
+        'find where you live', 'doxx you', 'dox you', 'leak your address', 'ruin your life',
+        // Filipino / Tagalog — death, physical assault, weapon, campus, and stalking threats
+        'mamatay ka na', 'mamatay kayo', 'mamatay na kayo', 'sana mamatay ka', 'sana mamatay kayo',
+        'papatayin kita', 'papatayin ko kayo', 'papatayin ka namin', 'patayin kita', 'patayin ka', 'patayin kayo',
+        'magpakamatay ka', 'magpakamatay kayo', 'magbigti ka', 'tumalon ka sa building',
+        'sasaksakin kita', 'sasaksakin ko kayo', 'saksakin kita',
+        'babarilin kita', 'babarilin ko kayo', 'barilin kita',
+        'bubugbugin kita', 'bubugbugin ko kayo', 'bubugbugin ka namin', 'bugbugin kita', 'bugbugin ka',
+        'gugulpihin kita', 'gulpihin kita', 'hahambalusin kita',
+        'pasasabugin ang campus', 'pasasabugin ang school', 'pasasabugin ko ang', 'may bomba sa campus', 'may bomba sa school',
+        'susunugin ang campus', 'susunugin ko ang',
+        'gagahasain kita', 'gahasain kita', 'rape in kita',
+        'aabangan kita', 'aabangan ka namin', 'abangan kita sa labas', 'abangan ka namin sa labas',
+        'alam ko kung saan ka nakatira', 'alam namin kung saan ka nakatira', 'ipapapatay kita', 'ipapabugbog kita',
     ];
 
     /**

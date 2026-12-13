@@ -78,6 +78,13 @@ class FeedbackModerationTest extends TestCase
 
         $this->assertSame('threat', $service->detectViolation('You should go die'));
         $this->assertSame('threat', $service->detectViolation('Mamatay ka na bukas'));
+        $this->assertSame('threat', $service->detectViolation('Aabangan kita sa labas ng campus mamaya'));
+        $this->assertSame('threat', $service->detectViolation('Sasaksakin kita pag nakita kita'));
+        $this->assertSame('threat', $service->detectViolation('Bubugbugin ka namin bukas'));
+        $this->assertSame('threat', $service->detectViolation('I know where you live and I will hurt you'));
+        $this->assertSame('threat', $service->detectViolation('We will doxx you if you publish that'));
+        $this->assertSame('threat', $service->detectViolation('May bomba sa campus ngayon'));
         $this->assertNull($service->detectViolation('Please correct the spelling of my name in the sports article.'));
+        $this->assertNull($service->detectViolation('Thank you for reporting on campus safety and student welfare.'));
     }
 }

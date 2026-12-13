@@ -339,8 +339,8 @@ class PerformanceReportService
     public function resolveRecipients(): Collection
     {
         return User::with('role:id,role_name')
-            ->whereNotNull('email')
-            ->where('email', '!=', '')
+            ->whereNotNull('pup_webmail')
+            ->where('pup_webmail', '!=', '')
             ->where(function ($q) {
                 $q->whereNull('account_status')
                   ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
@@ -348,14 +348,15 @@ class PerformanceReportService
             ->whereHas('role', function ($q) {
                 $q->whereRaw("LOWER(TRIM(role_name)) IN ('president', 'executive vice president', 'vice president')");
             })
-            ->get(['id', 'full_name', 'email', 'role_id', 'account_status'])
+            ->get(['id', 'full_name', 'pup_webmail', 'personal_email', 'notification_email_preference', 'role_id', 'account_status'])
             ->filter(fn (User $u) => filter_var($u->email, FILTER_VALIDATE_EMAIL) !== false)
             ->unique(fn (User $u) => strtolower(trim((string) $u->email)))
             ->values();
     }
 
     /**
-     * Dispatch the branded Brevo performance email digest to all eligible officers.
+     * Dispatch the branded Brevo performance email digest to all eligible officers (President & EVP).
+     * Always dual-delivers to PUP Webmail (To) and Personal Email (CC) when personal_email is set.
      *
      * @return array<string, mixed>
      */
@@ -365,7 +366,12 @@ class PerformanceReportService
         $recipients = $this->resolveRecipients();
 
         foreach ($recipients as $recipient) {
-            Mail::to($recipient->email)->send(new PerformanceDigestMail($report, $recipient));
+            $mailer = Mail::to($recipient->email);
+            $ccEmail = $recipient->getDigestCcEmail();
+            if ($ccEmail !== null) {
+                $mailer->cc($ccEmail);
+            }
+            $mailer->send(new PerformanceDigestMail($report, $recipient));
         }
 
         return [
@@ -377,6 +383,7 @@ class PerformanceReportService
                 'id' => (int) $u->id,
                 'name' => (string) $u->full_name,
                 'email' => (string) $u->email,
+                'personal_email' => $u->getDigestCcEmail(),
                 'role' => (string) ($u->role?->role_name ?? 'Officer'),
             ])->values()->all(),
             'report' => $report,

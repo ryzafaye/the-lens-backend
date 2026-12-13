@@ -56,20 +56,80 @@ class ProfileController extends Controller
             ]);
         }
 
+        if ($request->has('personal_email')) {
+            $cleanPersonal = strtolower(trim((string) $request->input('personal_email', '')));
+            $request->merge([
+                'personal_email' => $cleanPersonal !== '' ? $cleanPersonal : null,
+            ]);
+        }
+
+        $effectiveEmail = $request->has('email')
+            ? strtolower(trim((string) $request->input('email', '')))
+            : strtolower(trim((string) $user->email));
+        $effectivePersonal = $request->has('personal_email')
+            ? $request->input('personal_email')
+            : ($user->personal_email ? strtolower(trim((string) $user->personal_email)) : null);
+
         $validated = $request->validate([
             'full_name' => ['required', 'string', 'min:2', 'max:80'],
             'student_number' => ['required', 'string', 'regex:/^\d{4}-\d{5}-BN-0$/', 'max:30', 'unique:users,student_number,' . $user->id],
-            'email' => ['sometimes', 'required', 'string', 'email:rfc', 'max:255', 'unique:users,email,' . $user->id],
+            'email' => [
+                'sometimes',
+                'required',
+                'string',
+                'email:rfc',
+                'max:255',
+                'unique:users,pup_webmail,' . $user->id,
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (!\App\Models\User::isPupWebmail((string) $value)) {
+                        $fail('PUP Webmail must end in @iskolarngbayan.pup.edu.ph');
+                    }
+                },
+            ],
+            'personal_email' => [
+                'nullable',
+                'string',
+                'email:rfc',
+                'max:255',
+                'unique:users,personal_email,' . $user->id,
+                function (string $attribute, mixed $value, \Closure $fail) use ($effectiveEmail): void {
+                    $clean = strtolower(trim((string) $value));
+                    if ($clean === '') {
+                        return;
+                    }
+                    if ($clean === $effectiveEmail) {
+                        $fail('Personal email must be different from your PUP Webmail.');
+                        return;
+                    }
+                    if (\App\Models\User::isPupWebmail($clean)) {
+                        $fail('Personal email cannot use a PUP webmail domain.');
+                    }
+                },
+            ],
+            'notification_email_preference' => [
+                'sometimes',
+                'required',
+                'string',
+                'in:pup_webmail,personal_email',
+                function (string $attribute, mixed $value, \Closure $fail) use ($effectivePersonal): void {
+                    if ($value === \App\Models\User::NOTIF_PREF_PERSONAL_EMAIL && empty($effectivePersonal)) {
+                        $fail('Please enter a valid personal email before selecting Personal Email for notifications.');
+                    }
+                },
+            ],
             'avatar' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
         ], [
             'full_name.required' => 'Full name is required.',
             'full_name.min' => 'Please enter a valid full name (at least 2 characters).',
             'student_number.required' => 'Student number is required.',
-            'student_number.regex' => 'Invalid format. Use format: YEAR-5DIGIT-BN-0 (e.g. 2024-00010-BN-0).',
+            'student_number.regex' => 'Invalid format. Use format: YEAR-00000-BN-0 (e.g. 2024-00010-BN-0).',
             'student_number.unique' => 'This student number is already registered to another account.',
-            'email.required' => 'Email address is required.',
-            'email.email' => 'Please enter a valid email address.',
-            'email.unique' => 'This email address is already used by another account.',
+            'email.required' => 'PUP Webmail is required.',
+            'email.email' => 'Please enter a valid PUP Webmail address.',
+            'email.unique' => 'This PUP Webmail is already used by another account.',
+            'personal_email.email' => 'Please enter a valid personal email address.',
+            'personal_email.unique' => 'This personal email is already linked to another account.',
+            'notification_email_preference.in' => 'Invalid notification email preference.',
             'avatar.image' => 'The profile photo must be a valid image file.',
             'avatar.mimes' => 'The profile photo must be a JPG, PNG, or WEBP image.',
             'avatar.max' => 'The image must not exceed 5MB.',
@@ -79,6 +139,16 @@ class ProfileController extends Controller
         $user->student_number = strtoupper(trim($validated['student_number']));
         if (array_key_exists('email', $validated)) {
             $user->email = strtolower(trim($validated['email']));
+        }
+        if ($request->has('personal_email')) {
+            $user->personal_email = $validated['personal_email'] ? strtolower(trim((string) $validated['personal_email'])) : null;
+        }
+        if (array_key_exists('notification_email_preference', $validated)) {
+            $user->notification_email_preference = $validated['notification_email_preference'];
+        }
+        // Safe fallback if personal_email was cleared
+        if (empty($user->personal_email)) {
+            $user->notification_email_preference = \App\Models\User::NOTIF_PREF_PUP_WEBMAIL;
         }
 
         $avatarUrl = null;
@@ -138,6 +208,8 @@ class ProfileController extends Controller
                     'full_name' => $user->full_name,
                     'student_number' => $user->student_number,
                     'email' => $user->email,
+                    'personal_email' => $user->personal_email,
+                    'notification_email_preference' => $user->notification_email_preference ?: \App\Models\User::NOTIF_PREF_PUP_WEBMAIL,
                     'role' => $user->role ? $user->role->role_name : null,
                     'avatar_url' => $effectiveAvatar,
                     'avatarUrl' => $effectiveAvatar,
@@ -213,6 +285,8 @@ class ProfileController extends Controller
                     'full_name' => $user->full_name,
                     'student_number' => $user->student_number,
                     'email' => $user->email,
+                    'personal_email' => $user->personal_email,
+                    'notification_email_preference' => $user->notification_email_preference ?: \App\Models\User::NOTIF_PREF_PUP_WEBMAIL,
                     'role' => $user->role ? $user->role->role_name : null,
                     'avatar_url' => $uploadResult['secure_url'],
                     'avatarUrl' => $uploadResult['secure_url'],
@@ -298,7 +372,19 @@ class ProfileController extends Controller
         }
         $user->loadMissing('role');
 
-        $request->validate([
+        if ($request->has('personal_email')) {
+            $cleanPersonal = strtolower(trim((string) $request->input('personal_email', '')));
+            $request->merge([
+                'personal_email' => $cleanPersonal !== '' ? $cleanPersonal : null,
+            ]);
+        }
+
+        $effectiveEmail = strtolower(trim((string) $user->email));
+        $effectivePersonal = $request->has('personal_email')
+            ? $request->input('personal_email')
+            : ($user->personal_email ? strtolower(trim((string) $user->personal_email)) : null);
+
+        $validated = $request->validate([
             'current_password' => ['required', 'string'],
             'new_password' => [
                 'required',
@@ -318,12 +404,45 @@ class ProfileController extends Controller
                     }
                 },
             ],
+            'personal_email' => [
+                'nullable',
+                'string',
+                'email:rfc',
+                'max:255',
+                'unique:users,personal_email,' . $user->id,
+                function (string $attribute, mixed $value, \Closure $fail) use ($effectiveEmail): void {
+                    $clean = strtolower(trim((string) $value));
+                    if ($clean === '') {
+                        return;
+                    }
+                    if ($clean === $effectiveEmail) {
+                        $fail('Personal email must be different from your PUP Webmail.');
+                        return;
+                    }
+                    if (\App\Models\User::isPupWebmail($clean)) {
+                        $fail('Personal email cannot use a PUP webmail domain.');
+                    }
+                },
+            ],
+            'notification_email_preference' => [
+                'nullable',
+                'string',
+                'in:pup_webmail,personal_email',
+                function (string $attribute, mixed $value, \Closure $fail) use ($effectivePersonal): void {
+                    if ($value === \App\Models\User::NOTIF_PREF_PERSONAL_EMAIL && empty($effectivePersonal)) {
+                        $fail('Please enter a valid personal email before selecting Personal Email for notifications.');
+                    }
+                },
+            ],
         ], [
             'current_password.required' => 'Current password is required.',
             'new_password.required' => 'New password is required.',
             'new_password.different' => 'The new password must be different from your current password.',
             'new_password.confirmed' => 'New password confirmation does not match.',
             'new_password.min' => 'The new password must be at least 6 characters.',
+            'personal_email.email' => 'Please enter a valid personal email address.',
+            'personal_email.unique' => 'This personal email is already linked to another account.',
+            'notification_email_preference.in' => 'Invalid notification email preference.',
         ]);
 
         if (!Hash::check($request->current_password, $user->password)) {
@@ -340,6 +459,15 @@ class ProfileController extends Controller
 
         $user->password = Hash::make($request->new_password);
         $user->recommend_password_change = false;
+        if ($request->has('personal_email')) {
+            $user->personal_email = $validated['personal_email'] ? strtolower(trim((string) $validated['personal_email'])) : null;
+        }
+        if (!empty($validated['notification_email_preference'])) {
+            $user->notification_email_preference = $validated['notification_email_preference'];
+        }
+        if (empty($user->personal_email)) {
+            $user->notification_email_preference = \App\Models\User::NOTIF_PREF_PUP_WEBMAIL;
+        }
         $user->save();
         Auth::setUser($user);
         \App\Auth\CachedEloquentUserProvider::clearCache($user->id);

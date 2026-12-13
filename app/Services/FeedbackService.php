@@ -24,8 +24,8 @@ class FeedbackService
         ]);
 
         return User::with('role:id,role_name')
-            ->whereNotNull('email')
-            ->where('email', '!=', '')
+            ->whereNotNull('pup_webmail')
+            ->where('pup_webmail', '!=', '')
             ->where(function ($q) {
                 $q->whereNull('account_status')
                   ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
@@ -34,14 +34,15 @@ class FeedbackService
                 $placeholders = implode(', ', array_fill(0, count($allowedRoles), '?'));
                 $q->whereRaw("LOWER(TRIM(role_name)) IN ({$placeholders})", $allowedRoles);
             })
-            ->get(['id', 'full_name', 'email', 'role_id', 'account_status'])
-            ->filter(fn (User $u) => filter_var($u->email, FILTER_VALIDATE_EMAIL) !== false)
-            ->unique(fn (User $u) => strtolower(trim((string) $u->email)))
+            ->get(['id', 'full_name', 'pup_webmail', 'personal_email', 'notification_email_preference', 'role_id', 'account_status'])
+            ->filter(fn (User $u) => filter_var($u->resolveNotificationEmail(), FILTER_VALIDATE_EMAIL) !== false)
+            ->unique(fn (User $u) => strtolower($u->resolveNotificationEmail()))
             ->values();
     }
 
     /**
-     * Send a simple email notification to officers with Feedback Inbox access.
+     * Send a routine email notification to officers with Feedback Inbox access,
+     * respecting each officer's notification_email_preference.
      */
     public function notifyEligibleOfficers(Feedback $feedback): int
     {
@@ -50,7 +51,7 @@ class FeedbackService
 
         foreach ($recipients as $recipient) {
             try {
-                Mail::to($recipient->email)->send(new FeedbackNotificationMail($feedback, $recipient));
+                Mail::to($recipient->resolveNotificationEmail())->send(new FeedbackNotificationMail($feedback, $recipient));
                 $sent++;
             } catch (\Throwable $e) {
                 Log::warning('Failed to dispatch feedback notification email.', [

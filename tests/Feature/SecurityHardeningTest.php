@@ -229,22 +229,24 @@ class SecurityHardeningTest extends TestCase
             'published_at' => now(),
         ]);
 
-        // Device A hits its 30-per-minute cap on the 31st share
+        // Device A hits its 30-per-minute anti-bot cap on the 31st request while count stays deduplicated at 1
         for ($i = 0; $i < 30; $i++) {
-            $this->withHeaders(['X-Visitor-Id' => 'share-device-a'])
+            $this->withHeaders(['X-Device-Id' => 'share-device-a'])
                 ->postJson("/api/public/article/{$article->id}/share")
                 ->assertOk()
-                ->assertJsonPath('shares', $i + 1);
+                ->assertJsonPath('shares', 1)
+                ->assertJsonPath('counted', $i === 0);
         }
 
-        $this->withHeaders(['X-Visitor-Id' => 'share-device-a'])
+        $this->withHeaders(['X-Device-Id' => 'share-device-a'])
             ->postJson("/api/public/article/{$article->id}/share")
             ->assertStatus(429);
 
-        // Device B on the same IP is NOT blocked by Device A (campus Wi-Fi cap is 150/min)
-        $this->withHeaders(['X-Visitor-Id' => 'share-device-b'])
+        // Device B on the same IP is NOT blocked by Device A (campus Wi-Fi cap is 150/min) and counts as share #2
+        $this->withHeaders(['X-Device-Id' => 'share-device-b'])
             ->postJson("/api/public/article/{$article->id}/share")
             ->assertOk()
-            ->assertJsonPath('shares', 31);
+            ->assertJsonPath('shares', 2)
+            ->assertJsonPath('counted', true);
     }
 }

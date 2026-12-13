@@ -291,6 +291,7 @@ class StafferController extends Controller
             'content' => $isDraft ? 'nullable|string' : 'required|string',
             'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
             'cover_title' => 'nullable|string|max:255',
+            'cover_credit' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
             'remove_cover' => 'nullable|boolean',
             'author_ids' => 'nullable|array',
@@ -374,6 +375,8 @@ class StafferController extends Controller
 
         $coverUploaderId = $request->filled('cover_uploader_id') ? (int) $request->input('cover_uploader_id') : null;
         $coverTitle = $request->has('cover_title') ? (string) $request->input('cover_title', '') : null;
+        $hasCoverCredit = $request->has('cover_credit');
+        $coverCredit = $hasCoverCredit ? (string) $request->input('cover_credit', '') : null;
 
         if ($request->hasFile('cover_image')) {
             $coverUploader = ($coverUploaderId ? User::find($coverUploaderId) : null) ?? $staffer;
@@ -383,10 +386,11 @@ class StafferController extends Controller
                 $request->file('cover_image'),
                 null,
                 'pending',
-                $coverTitle
+                $coverTitle,
+                $coverCredit
             );
-        } elseif ($coverUploaderId !== null || $coverTitle !== null) {
-            $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle);
+        } elseif ($coverUploaderId !== null || $coverTitle !== null || $hasCoverCredit) {
+            $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle, $coverCredit, $hasCoverCredit);
         }
 
         if (!$isDraft) {
@@ -395,6 +399,10 @@ class StafferController extends Controller
 
         $article->load(['category', 'user', 'authors:id,full_name', 'coverImage.uploader']);
         Article::clearArticleCaches($article);
+
+        if (!$isDraft) {
+            app(\App\Services\ArticleNotificationService::class)->notifyOfficersPendingApproval($article, $staffer);
+        }
 
         return response()->json([
             'success' => true,
@@ -468,6 +476,9 @@ class StafferController extends Controller
                 }
                 if ($statusFilter === 'published') {
                     return $itemStatus === 'published';
+                }
+                if ($statusFilter === 'unpublished' || $statusFilter === 'unpublish') {
+                    return $itemStatus === 'unpublished';
                 }
                 if ($statusFilter === 'draft' || $statusFilter === 'drafts') {
                     return $itemStatus === 'draft' && empty($item['isForRevision']);
@@ -599,8 +610,9 @@ class StafferController extends Controller
             ])->values()->all(),
             'image' => $article->cover_url ?? '',
             'coverTitle' => (string) ($article->coverImage?->title ?? ''),
+            'coverCredit' => trim((string) ($article->coverImage?->credit ?? '')) ?: null,
             'coverUploaderId' => $article->coverImage?->uploader_id ? (int) $article->coverImage->uploader_id : null,
-            'coverUploaderName' => $article->coverImage?->uploader?->full_name,
+            'coverUploaderName' => trim((string) ($article->coverImage?->credit ?? '')) ?: $article->coverImage?->uploader?->full_name,
         ];
     }
 }

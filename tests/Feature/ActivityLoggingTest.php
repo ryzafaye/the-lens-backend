@@ -122,7 +122,7 @@ class ActivityLoggingTest extends TestCase
         $accResp = $this->actingAs($president)->postJson('/api/officer/manage-accounts', [
             'student_number' => '2026-00099-BN-0',
             'full_name' => 'New Logged Member',
-            'email' => 'new.logged.member@example.com',
+            'email' => 'new.logged.member@iskolarngbayan.pup.edu.ph',
             'role_id' => $stafferRole->id,
         ])->assertStatus(200);
 

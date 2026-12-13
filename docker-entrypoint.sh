@@ -15,5 +15,9 @@ echo "Caching configuration and routes with runtime environment..."
 php artisan config:cache || echo "Warning: config:cache failed"
 php artisan route:cache || echo "Warning: route:cache failed"
 
+# Run any pending database migrations against this environment's Supabase DB
+echo "Running database migrations..."
+php artisan migrate --force || echo "Warning: migrate failed"
+
 echo "Starting Apache on port ${PORT}..."
 exec apache2-foreground "$@"

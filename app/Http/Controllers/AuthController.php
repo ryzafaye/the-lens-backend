@@ -40,6 +40,8 @@ class AuthController extends Controller
             'name' => $user->full_name,
             'full_name' => $user->full_name,
             'email' => $user->email,
+            'personal_email' => $user->personal_email,
+            'notification_email_preference' => $user->notification_email_preference ?: \App\Models\User::NOTIF_PREF_PUP_WEBMAIL,
             'role' => $roleName ?: 'Staffer',
             'portal' => $portal,
             'permissions' => $permissions,

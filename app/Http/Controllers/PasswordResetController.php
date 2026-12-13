@@ -7,11 +7,13 @@ namespace App\Http\Controllers;
 use App\Auth\CachedEloquentUserProvider;
 use App\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Auth\Notifications\ResetPassword as ResetPasswordNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 
@@ -44,6 +46,7 @@ class PasswordResetController extends Controller
 
         $emailSaved = false;
         $user = null;
+        $targetDeliveryEmail = null;
 
         if (!empty($validated['student_number'])) {
             $user = User::with('role')
@@ -75,12 +78,23 @@ class PasswordResetController extends Controller
                         'needs_email' => true,
                         'student_number' => $user->student_number,
                         'full_name' => $user->full_name,
-                        'message' => 'No email address is registered on your account yet. Please enter your email address—this will also be saved to your system profile.',
+                        'message' => 'No PUP Webmail is registered on your account yet. Please enter your PUP Webmail—this will also be saved to your system profile.',
                     ]);
                 }
 
                 $newEmail = strtolower(trim((string) $validated['email']));
-                $emailTaken = User::whereRaw('LOWER(email) = ?', [$newEmail])
+                if (!User::isPupWebmail($newEmail)) {
+                    return response()->json([
+                        'success' => false,
+                        'needs_email' => true,
+                        'message' => 'Please enter a valid PUP Webmail address (@iskolarngbayan.pup.edu.ph or @pup.edu.ph).',
+                        'errors' => [
+                            'email' => ['Please enter a valid PUP Webmail address (@iskolarngbayan.pup.edu.ph or @pup.edu.ph).'],
+                        ],
+                    ], 422);
+                }
+
+                $emailTaken = User::whereRaw('LOWER(pup_webmail) = ?', [$newEmail])
                     ->where('id', '!=', $user->id)
                     ->exists();
 
@@ -101,18 +115,23 @@ class PasswordResetController extends Controller
                 Cache::forget('all_officers_list');
                 $emailSaved = true;
             }
+
+            $targetDeliveryEmail = $user->resolveNotificationEmail() ?: strtolower(trim((string) $user->email));
         } else {
             $lookupEmail = strtolower(trim((string) $validated['email']));
             $user = User::with('role')
-                ->whereRaw('LOWER(email) = ?', [$lookupEmail])
+                ->where(function ($q) use ($lookupEmail) {
+                    $q->whereRaw('LOWER(pup_webmail) = ?', [$lookupEmail])
+                      ->orWhereRaw('LOWER(personal_email) = ?', [$lookupEmail]);
+                })
                 ->first();
 
             if (!$user) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'We could not find an account with that email address.',
+                    'message' => 'We could not find an account with that PUP Webmail or personal email address.',
                     'errors' => [
-                        'email' => ['We could not find an account with that email address.'],
+                        'email' => ['We could not find an account with that PUP Webmail or personal email address.'],
                     ],
                 ], 422);
             }
@@ -123,12 +142,33 @@ class PasswordResetController extends Controller
                     'message' => 'This account is currently deactivated. Please contact the Editor-in-Chief or Executive board.',
                 ], 403);
             }
+
+            // Deliver reset link to whichever matching email address was entered
+            $targetDeliveryEmail = $lookupEmail;
         }
 
+        $targetDeliveryEmail = strtolower(trim((string) ($targetDeliveryEmail ?: $user->email)));
+        $primaryEmail = strtolower(trim((string) $user->email));
+
         try {
-            $status = Password::broker()->sendResetLink([
-                'email' => $user->email,
-            ]);
+            if ($targetDeliveryEmail === $primaryEmail) {
+                $status = Password::broker()->sendResetLink([
+                    'pup_webmail' => $user->pup_webmail,
+                ]);
+            } else {
+                // Respect Laravel's 60-second password reset throttle for personal_email recovery too
+                $repository = Password::broker()->getRepository();
+                if ($repository->recentlyCreatedToken($user)) {
+                    $status = Password::RESET_THROTTLED;
+                } else {
+                    $token = $repository->create($user);
+                    $frontendUrl = rtrim((string) config('app.frontend_url', 'http://localhost:5173'), '/');
+                    $resetUrl = $frontendUrl . '/reset-password?token=' . urlencode($token) . '&email=' . urlencode($targetDeliveryEmail);
+                    $notification = new ResetPasswordNotification($token);
+                    Notification::route('mail', $targetDeliveryEmail)->notify($notification);
+                    $status = Password::RESET_LINK_SENT;
+                }
+            }
         } catch (\Throwable $e) {
             Log::error('Failed to dispatch password reset email: ' . $e->getMessage(), [
                 'user_id' => $user->id,
@@ -156,7 +196,7 @@ class PasswordResetController extends Controller
             ], 422);
         }
 
-        $maskedEmail = $this->maskEmail((string) $user->email);
+        $maskedEmail = $this->maskEmail($targetDeliveryEmail);
 
         return response()->json([
             'success' => true,
@@ -164,13 +204,14 @@ class PasswordResetController extends Controller
             'email_saved' => $emailSaved,
             'masked_email' => $maskedEmail,
             'message' => $emailSaved
-                ? "Your email address ({$user->email}) has been saved to your account and a password reset link has been sent to {$maskedEmail}."
+                ? "Your PUP Webmail ({$user->email}) has been saved to your account and a password reset link has been sent to {$maskedEmail}."
                 : "A password reset link has been sent to {$maskedEmail}. Please check your inbox and spam folder.",
         ]);
     }
 
     /**
      * Reset the user's password using a valid token from password_reset_tokens.
+     * Supports tokens requested via either PUP Webmail (`email`) or `personal_email`.
      */
     public function resetPassword(Request $request): JsonResponse
     {
@@ -187,9 +228,16 @@ class PasswordResetController extends Controller
             'password.confirmed' => 'Password confirmation does not match.',
         ]);
 
+        $lookupEmail = strtolower(trim($validated['email']));
+        $matchedUser = User::whereRaw('LOWER(pup_webmail) = ?', [$lookupEmail])
+            ->orWhereRaw('LOWER(personal_email) = ?', [$lookupEmail])
+            ->first();
+
+        $brokerEmail = $matchedUser ? (string) $matchedUser->pup_webmail : $lookupEmail;
+
         $status = Password::broker()->reset(
             [
-                'email' => $validated['email'],
+                'pup_webmail' => $brokerEmail,
                 'password' => $validated['password'],
                 'password_confirmation' => $request->input('password_confirmation'),
                 'token' => $validated['token'],
@@ -197,6 +245,7 @@ class PasswordResetController extends Controller
             function (User $user, string $password): void {
                 $user->forceFill([
                     'password' => Hash::make($password),
+                    'recommend_password_change' => false,
                 ])->setRememberToken(Str::random(60));
                 $user->save();
 

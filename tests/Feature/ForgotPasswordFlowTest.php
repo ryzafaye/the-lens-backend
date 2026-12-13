@@ -139,7 +139,7 @@ class ForgotPasswordFlowTest extends TestCase
 
         $this->assertDatabaseHas('users', [
             'id' => $user->id,
-            'email' => 'miguel.torres@pup.edu.ph',
+            'pup_webmail' => 'miguel.torres@pup.edu.ph',
         ]);
 
         Notification::assertSentTo($user->fresh(), ResetPassword::class);

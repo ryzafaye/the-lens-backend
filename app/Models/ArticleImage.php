@@ -28,6 +28,7 @@ class ArticleImage extends Model
     protected $fillable = [
         'article_id',
         'title',
+        'credit',
         'uploader_id',
         'approved_by',
         'image_type',
@@ -94,6 +95,11 @@ class ArticleImage extends Model
      */
     public function getArtistNameAttribute(): string
     {
+        $customCredit = trim((string) ($this->credit ?? ''));
+        if ($customCredit !== '') {
+            return $customCredit;
+        }
+
         return $this->uploader?->full_name ?? 'Editorial Contributor';
     }
 

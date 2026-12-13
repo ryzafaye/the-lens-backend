@@ -292,10 +292,10 @@ class StafferRoleWorkflowTest extends TestCase
         $this->actingAs($this->staffer)->postJson('/api/profile/update-info', [
             'full_name' => 'Updated Staffer Name',
             'student_number' => $this->staffer->student_number,
-            'email' => 'updated.staffer@thelens.test',
+            'email' => 'updated.staffer@iskolarngbayan.pup.edu.ph',
         ])->assertOk()
             ->assertJsonPath('user.full_name', 'Updated Staffer Name')
-            ->assertJsonPath('user.email', 'updated.staffer@thelens.test');
+            ->assertJsonPath('user.email', 'updated.staffer@iskolarngbayan.pup.edu.ph');
 
         $tinyPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
         $avatar = UploadedFile::fake()->createWithContent('avatar.png', $tinyPng);
@@ -341,10 +341,10 @@ class StafferRoleWorkflowTest extends TestCase
         $this->actingAs($this->staffer)->postJson('/api/profile/update-info', [
             'full_name' => 'Text Only Staffer',
             'student_number' => $this->staffer->student_number,
-            'email' => 'textonly.staffer@thelens.test',
+            'email' => 'textonly.staffer@iskolarngbayan.pup.edu.ph',
         ])->assertOk()
             ->assertJsonPath('user.full_name', 'Text Only Staffer')
-            ->assertJsonPath('user.email', 'textonly.staffer@thelens.test');
+            ->assertJsonPath('user.email', 'textonly.staffer@iskolarngbayan.pup.edu.ph');
 
         $this->assertSame('Text Only Staffer', $this->staffer->fresh()->full_name);
     }

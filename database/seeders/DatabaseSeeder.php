@@ -63,11 +63,13 @@ class DatabaseSeeder extends Seeder
             ['student_number' => '2026-00018-BN-0', 'name' => 'Nealyn D. Mejia', 'role' => 'Associate Media and Public Communications Head'],
             ['student_number' => '2026-00019-BN-0', 'name' => 'Gianne Keith C. Sendon', 'role' => 'Photojournalist Head'],
             ['student_number' => '2026-00020-BN-0', 'name' => 'Jhezyah Maffe S. Fernandez', 'role' => 'Cartoonist Head'],
-            ['student_number' => '2026-00021-BN-0', 'name' => 'Lens Staffer', 'role' => 'Staffer'],
+            ['student_number' => '2026-00021-BN-0', 'name' => 'The Lens Staffer', 'role' => 'Staffer'],
         ];
 
         foreach ($roster as $member) {
             $studentNumber = $member['student_number'];
+            $slugName = Str::slug($member['name'], '.');
+            $defaultPupEmail = strtolower($slugName) . '@iskolarngbayan.pup.edu.ph';
 
             // If an officer/staffer already exists from an older random-student-number seed,
             // align their student_number in place first so updateOrCreate never duplicates rows.
@@ -78,11 +80,18 @@ class DatabaseSeeder extends Seeder
                 $legacyByName->update(['student_number' => $studentNumber]);
             }
 
+            $existing = User::where('student_number', $studentNumber)->first();
+            $resolvedEmail = ($existing && User::isPupWebmail($existing->email))
+                ? strtolower(trim((string) $existing->email))
+                : $defaultPupEmail;
+
             User::updateOrCreate(
                 ['student_number' => $studentNumber],
                 [
                     'role_id' => $roleMap[$member['role']],
                     'full_name' => $member['name'],
+                    'pup_webmail' => $resolvedEmail,
+                    'notification_email_preference' => $existing?->notification_email_preference ?: User::NOTIF_PREF_PUP_WEBMAIL,
                     'password' => $defaultPasswordHash,
                     'account_status' => 'active',
                 ]

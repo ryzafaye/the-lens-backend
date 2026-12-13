@@ -96,7 +96,7 @@ class PublicApiTest extends TestCase
         $this->assertEquals($initialViews, $this->article->fresh()->views);
     }
 
-    public function test_public_article_view_endpoint_deduplicates_within_30_minutes_and_filters_bots(): void
+    public function test_public_article_view_endpoint_deduplicates_within_60_minutes_and_filters_bots(): void
     {
         $initialViews = (int) $this->article->views;
         $originalUpdatedAt = $this->article->updated_at?->toDateTimeString();
@@ -128,7 +128,7 @@ class PublicApiTest extends TestCase
         // First real reader visit increments views and updates cached article payload.
         $this->withHeaders([
             'User-Agent' => $browserUa,
-            'X-Visitor-Id' => 'visitor-uuid-1',
+            'X-Device-Id' => 'device-uuid-1',
         ])
             ->postJson('/api/public/articles/' . $this->article->slug . '/view')
             ->assertOk()
@@ -145,10 +145,11 @@ class PublicApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('props.article.views', $initialViews + 1);
 
-        // Repeat visit from same visitor within 30 minutes is deduplicated.
+        // Repeat visit from same device within 60 minutes (e.g. at 31 min) is silently deduplicated with 200 OK.
+        $this->travel(31)->minutes();
         $this->withHeaders([
             'User-Agent' => $browserUa,
-            'X-Visitor-Id' => 'visitor-uuid-1',
+            'X-Device-Id' => 'device-uuid-1',
         ])
             ->postJson('/api/public/articles/' . $this->article->slug . '/view')
             ->assertOk()
@@ -157,10 +158,10 @@ class PublicApiTest extends TestCase
                 'counted' => false,
             ]);
 
-        // Distinct visitor counts as a new view.
+        // Distinct device on the same shared campus IP counts as a new view.
         $this->withHeaders([
             'User-Agent' => $browserUa,
-            'X-Visitor-Id' => 'visitor-uuid-2',
+            'X-Device-Id' => 'device-uuid-2',
         ])
             ->postJson('/api/public/articles/' . $this->article->slug . '/view')
             ->assertOk()
@@ -169,11 +170,11 @@ class PublicApiTest extends TestCase
                 'counted' => true,
             ]);
 
-        // After 30-minute cooldown expires, visitor-uuid-1 can be counted again.
-        $this->travel(31)->minutes();
+        // After full 60-minute cooldown expires (31 + 30 = 61 min), device-uuid-1 can be counted again.
+        $this->travel(30)->minutes();
         $this->withHeaders([
             'User-Agent' => $browserUa,
-            'X-Visitor-Id' => 'visitor-uuid-1',
+            'X-Device-Id' => 'device-uuid-1',
         ])
             ->postJson('/api/public/articles/' . $this->article->slug . '/view')
             ->assertOk()
@@ -183,14 +184,52 @@ class PublicApiTest extends TestCase
             ]);
     }
 
-    public function test_public_article_share_increments_shares(): void
+    public function test_public_article_share_deduplicates_within_60_minutes_per_device(): void
     {
-        $initialShares = $this->article->shares;
-        $response = $this->postJson('/api/public/article/' . $this->article->id . '/share');
-        $response->assertOk()
-            ->assertJsonPath('success', true);
+        $initialShares = (int) $this->article->shares;
 
-        $this->assertEquals($initialShares + 1, $this->article->fresh()->shares);
+        // First share (e.g. Share to Facebook) increments count.
+        $this->withHeaders(['X-Device-Id' => 'share-device-1'])
+            ->postJson('/api/public/article/' . $this->article->id . '/share')
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'shares' => $initialShares + 1,
+                'counted' => true,
+            ]);
+
+        // Second share (e.g. Copy Link) within 60 min from same device returns 200 OK silently without incrementing.
+        $this->withHeaders(['X-Device-Id' => 'share-device-1'])
+            ->postJson('/api/public/article/' . $this->article->id . '/share')
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'shares' => $initialShares + 1,
+                'counted' => false,
+            ]);
+
+        // Distinct device on the same shared IP increments normally.
+        $this->withHeaders(['X-Device-Id' => 'share-device-2'])
+            ->postJson('/api/public/article/' . $this->article->id . '/share')
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'shares' => $initialShares + 2,
+                'counted' => true,
+            ]);
+
+        $this->assertEquals($initialShares + 2, (int) $this->article->fresh()->shares);
+
+        // After 61 minutes, share-device-1 can increment again.
+        $this->travel(61)->minutes();
+        $this->withHeaders(['X-Device-Id' => 'share-device-1'])
+            ->postJson('/api/public/article/' . $this->article->id . '/share')
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'shares' => $initialShares + 3,
+                'counted' => true,
+            ]);
     }
 
     public function test_public_article_like_and_unlike_updates_likes(): void
