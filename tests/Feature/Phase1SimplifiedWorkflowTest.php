@@ -535,7 +535,7 @@ class Phase1SimplifiedWorkflowTest extends TestCase
     {
         $newsHead = User::where('student_number', '2026-00012-BN-0')->firstOrFail();
 
-        $midDraftCover = UploadedFile::fake()->image('draft-15mb-cover.png')->size(15360);
+        $midDraftCover = UploadedFile::fake()->create('draft-15mb-cover.png', 15360, 'image/png');
         $this->actingAs($newsHead)->postJson('/api/officer/write-article', [
             'title' => 'Officer 15MB Draft Cover Article',
             'category_id' => $this->newsCategory->id,
@@ -546,7 +546,7 @@ class Phase1SimplifiedWorkflowTest extends TestCase
             'cover_image' => $midDraftCover,
         ])->assertOk();
 
-        $allowedCover = UploadedFile::fake()->image('large-30mb-cover.png')->size(30720);
+        $allowedCover = UploadedFile::fake()->create('large-30mb-cover.png', 30720, 'image/png');
         $writeRes = $this->actingAs($newsHead)->postJson('/api/officer/write-article', [
             'title' => 'Officer 30MB Cover Article',
             'category_id' => $this->newsCategory->id,
@@ -559,7 +559,7 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $writeRes->assertStatus(201);
         $articleId = (int) $writeRes->json('article.id');
 
-        $oversizedWriteCover = UploadedFile::fake()->image('oversized-write.png')->size(30721);
+        $oversizedWriteCover = UploadedFile::fake()->create('oversized-write.png', 30721, 'image/png');
         $this->actingAs($newsHead)->postJson('/api/officer/write-article', [
             'title' => 'Officer Over 30MB Cover',
             'category_id' => $this->newsCategory->id,
@@ -573,13 +573,13 @@ class Phase1SimplifiedWorkflowTest extends TestCase
             ->assertJsonValidationErrors(['cover_image'])
             ->assertJsonPath('errors.cover_image.0', 'The image must not exceed 30MB.');
 
-        $allowedEditCover = UploadedFile::fake()->image('edit-30mb-cover.png')->size(30720);
+        $allowedEditCover = UploadedFile::fake()->create('edit-30mb-cover.png', 30720, 'image/png');
         $this->actingAs($newsHead)->postJson("/api/officer/manage-articles/{$articleId}", [
             'title' => 'Officer 30MB Cover Article Edited',
             'cover_image' => $allowedEditCover,
         ])->assertOk();
 
-        $oversizedEditCover = UploadedFile::fake()->image('oversized-edit.png')->size(30721);
+        $oversizedEditCover = UploadedFile::fake()->create('oversized-edit.png', 30721, 'image/png');
         $this->actingAs($newsHead)->postJson("/api/officer/manage-articles/{$articleId}", [
             'title' => 'Officer Edit Over 30MB',
             'cover_image' => $oversizedEditCover,

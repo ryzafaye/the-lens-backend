@@ -137,7 +137,18 @@ class ImageUploadService
             'overwrite' => true,
         ], $options);
 
-        $response = $this->cloudinary->uploadApi()->upload($filePath, $params);
+        try {
+            $response = $this->cloudinary->uploadApi()->upload($filePath, $params);
+        } catch (\Throwable $e) {
+            $fileSize = $file instanceof UploadedFile ? (int) ($file->getSize() ?: 0) : (is_string($filePath) && is_file($filePath) ? (int) filesize($filePath) : 0);
+            Log::error('Cloudinary uploadApi()->upload() failed.', [
+                'folder' => $resolvedFolder,
+                'size_bytes' => $fileSize,
+                'exceeds_cloudinary_10mb_cap' => $fileSize > (10 * 1024 * 1024),
+                'error' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
 
         $secureUrl = (string) ($response['secure_url'] ?? $response['url'] ?? '');
         $publicId = (string) ($response['public_id'] ?? '');

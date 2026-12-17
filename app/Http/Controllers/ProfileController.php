@@ -117,7 +117,7 @@ class ProfileController extends Controller
                     }
                 },
             ],
-            'avatar' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+            'avatar' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:30720'],
         ], [
             'full_name.required' => 'Full name is required.',
             'full_name.min' => 'Please enter a valid full name (at least 2 characters).',
@@ -132,7 +132,7 @@ class ProfileController extends Controller
             'notification_email_preference.in' => 'Invalid notification email preference.',
             'avatar.image' => 'The profile photo must be a valid image file.',
             'avatar.mimes' => 'The profile photo must be a JPG, PNG, or WEBP image.',
-            'avatar.max' => 'The image must not exceed 5MB.',
+            'avatar.max' => 'The image must not exceed 30MB.',
         ]);
 
         $user->full_name = trim($validated['full_name']);
@@ -225,7 +225,7 @@ class ProfileController extends Controller
 
     /**
      * Upload user profile avatar to Cloudinary.
-     * Validates image (image|mimes:jpeg,png,jpg,webp|max:5120),
+     * Validates image (image|mimes:jpeg,png,jpg,webp|max:30720),
      * uploads via ImageUploadService, saves URL to user, and returns JSON.
      *
      * @param Request $request
@@ -247,11 +247,11 @@ class ProfileController extends Controller
         $field = ($request->hasFile('avatar') || $request->has('avatar')) ? 'avatar' : 'image';
 
         $request->validate([
-            $field => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:5120'],
+            $field => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:30720'],
         ], [
             "{$field}.image" => 'The profile photo must be a valid image file.',
             "{$field}.mimes" => 'The profile photo must be a JPG, PNG, or WEBP image.',
-            "{$field}.max" => 'The image must not exceed 5MB.',
+            "{$field}.max" => 'The image must not exceed 30MB.',
         ]);
 
         $file = $request->file($field);

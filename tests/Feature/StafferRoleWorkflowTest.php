@@ -707,8 +707,8 @@ class StafferRoleWorkflowTest extends TestCase
 
     public function test_staffer_submit_article_cover_upload_allows_up_to_30mb_and_rejects_above(): void
     {
-        $draftCover = UploadedFile::fake()->image('staffer-12mb-draft.png')->size(12288);
-        $allowedCover = UploadedFile::fake()->image('staffer-30mb-cover.png')->size(30720);
+        $draftCover = UploadedFile::fake()->create('staffer-12mb-draft.png', 12288, 'image/png');
+        $allowedCover = UploadedFile::fake()->create('staffer-30mb-cover.png', 30720, 'image/png');
 
         $mockUploadService = Mockery::mock(ImageUploadService::class);
         $mockUploadService->shouldReceive('uploadImage')
@@ -741,7 +741,7 @@ class StafferRoleWorkflowTest extends TestCase
             'cover_image' => $allowedCover,
         ])->assertStatus(201);
 
-        $oversizedCover = UploadedFile::fake()->image('staffer-31mb-cover.png')->size(30721);
+        $oversizedCover = UploadedFile::fake()->create('staffer-31mb-cover.png', 30721, 'image/png');
         $this->actingAs($this->staffer)->postJson('/api/staffer/submit-article', [
             'title' => 'Staffer Over 30MB Cover Story',
             'category_id' => $this->category->id,

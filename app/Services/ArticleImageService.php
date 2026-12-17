@@ -58,6 +58,8 @@ class ArticleImageService
 
     /**
      * Upload a file/data URI to Cloudinary or local storage fallback.
+     * Logs structured errors clearly if Cloudinary rejects an upload (e.g. a direct API client
+     * sending a raw >10MB file that bypassed client-side compression).
      *
      * @return array{file_url: string, public_id: ?string}
      */
@@ -66,6 +68,9 @@ class ArticleImageService
         $fileUrl = '';
         $publicId = null;
         $uploadService = $this->resolveImageUploadService();
+        $fileSize = $fileOrData instanceof UploadedFile ? (int) ($fileOrData->getSize() ?: 0) : strlen((string) $fileOrData);
+        $fileName = $fileOrData instanceof UploadedFile ? $fileOrData->getClientOriginalName() : 'inline-data-uri';
+        $exceedsCloudinaryFreeCap = $fileSize > (10 * 1024 * 1024);
 
         if ($uploadService !== null) {
             try {
@@ -76,11 +81,27 @@ class ArticleImageService
                     $publicId = !empty($uploadRes['public_id']) ? (string) $uploadRes['public_id'] : null;
                 }
             } catch (\Throwable $e) {
-                Log::warning('Cloudinary upload fallback to local storage: ' . $e->getMessage());
+                Log::error('Cloudinary article image upload failed; falling back to ephemeral local storage.', [
+                    'filename' => $fileName,
+                    'size_bytes' => $fileSize,
+                    'exceeds_cloudinary_10mb_cap' => $exceedsCloudinaryFreeCap,
+                    'image_type' => $imageType,
+                    'fallback' => 'ephemeral_local_storage',
+                    'error' => $e->getMessage(),
+                ]);
             }
         }
 
         if (empty($fileUrl)) {
+            if ($uploadService === null) {
+                Log::warning('Cloudinary unavailable; storing article image in ephemeral local storage.', [
+                    'filename' => $fileName,
+                    'size_bytes' => $fileSize,
+                    'exceeds_cloudinary_10mb_cap' => $exceedsCloudinaryFreeCap,
+                    'image_type' => $imageType,
+                    'fallback' => 'ephemeral_local_storage',
+                ]);
+            }
             $fileUrl = $this->resolveFileUrlLocally($fileOrData, $imageType);
         }
 
@@ -214,7 +235,7 @@ class ArticleImageService
     {
         if ($fileOrData instanceof UploadedFile) {
             $folderName = 'uploads/' . Str::plural($imageType);
-            $extension = $fileOrData->getClientOriginalExtension() ?: 'png';
+            $extension = $fileOrData->extension() ?: $fileOrData->getClientOriginalExtension() ?: 'png';
             $fileName = Str::uuid()->toString() . '.' . $extension;
 
             try {
