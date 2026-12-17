@@ -493,7 +493,7 @@ class OfficerController extends Controller
             'article_id' => 'nullable|integer',
             'excerpt' => $isDraft ? 'nullable|string|max:255' : 'required|string|max:255',
             'content' => $isDraft ? 'nullable|string' : 'required|string',
-            'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
+            'cover_image' => ArticleImageService::coverValidationRule(),
             'cover_title' => 'nullable|string|max:255',
             'cover_credit' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
@@ -504,11 +504,7 @@ class OfficerController extends Controller
             'author_ids.*' => 'integer|exists:users,id',
         ];
 
-        $validated = $request->validate($rules, [
-            'cover_image.image' => 'The cover photo must be a valid image file.',
-            'cover_image.mimes' => 'The cover photo must be a JPG, PNG, or WEBP image.',
-            'cover_image.max' => 'The image must not exceed 5MB.',
-        ]);
+        $validated = $request->validate($rules, ArticleImageService::coverValidationMessages());
 
         /** @var User $officer */
         $officer = Auth::user();
@@ -1579,7 +1575,7 @@ class OfficerController extends Controller
             'content' => 'sometimes|nullable|string',
             'body' => 'sometimes|nullable|string',
             'category_id' => 'sometimes|integer|exists:categories,id',
-            'cover_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
+            'cover_image' => ArticleImageService::coverValidationRule(),
             'cover_title' => 'nullable|string|max:255',
             'cover_credit' => 'nullable|string|max:255',
             'cover_uploader_id' => 'nullable|integer|exists:users,id',
@@ -1587,11 +1583,7 @@ class OfficerController extends Controller
             'author_id' => 'nullable|integer|exists:users,id',
             'author_ids' => 'nullable|array',
             'author_ids.*' => 'integer|exists:users,id',
-        ], [
-            'cover_image.image' => 'The cover photo must be a valid image file.',
-            'cover_image.mimes' => 'The cover photo must be a JPG, PNG, or WEBP image.',
-            'cover_image.max' => 'The image must not exceed 5MB.',
-        ]);
+        ], ArticleImageService::coverValidationMessages());
 
         if ($request->filled('title')) {
             $article->title = (string) $request->input('title');

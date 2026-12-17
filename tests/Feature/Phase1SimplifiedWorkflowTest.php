@@ -530,4 +530,62 @@ class Phase1SimplifiedWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonPath('user.recommend_password_change', false);
     }
+
+    public function test_officer_write_and_edit_article_cover_upload_allows_up_to_30mb(): void
+    {
+        $newsHead = User::where('student_number', '2026-00012-BN-0')->firstOrFail();
+
+        $midDraftCover = UploadedFile::fake()->image('draft-15mb-cover.png')->size(15360);
+        $this->actingAs($newsHead)->postJson('/api/officer/write-article', [
+            'title' => 'Officer 15MB Draft Cover Article',
+            'category_id' => $this->newsCategory->id,
+            'excerpt' => 'Draft with cover under 30MB.',
+            'content' => '<p>Draft body.</p>',
+            'status' => 'Draft',
+            'action' => 'draft',
+            'cover_image' => $midDraftCover,
+        ])->assertOk();
+
+        $allowedCover = UploadedFile::fake()->image('large-30mb-cover.png')->size(30720);
+        $writeRes = $this->actingAs($newsHead)->postJson('/api/officer/write-article', [
+            'title' => 'Officer 30MB Cover Article',
+            'category_id' => $this->newsCategory->id,
+            'excerpt' => 'Supports cover up to 30MB.',
+            'content' => '<p>Officer 30MB article body.</p>',
+            'status' => 'Published',
+            'action' => 'publish',
+            'cover_image' => $allowedCover,
+        ]);
+        $writeRes->assertStatus(201);
+        $articleId = (int) $writeRes->json('article.id');
+
+        $oversizedWriteCover = UploadedFile::fake()->image('oversized-write.png')->size(30721);
+        $this->actingAs($newsHead)->postJson('/api/officer/write-article', [
+            'title' => 'Officer Over 30MB Cover',
+            'category_id' => $this->newsCategory->id,
+            'excerpt' => 'Too large.',
+            'content' => '<p>Body.</p>',
+            'status' => 'Published',
+            'action' => 'publish',
+            'cover_image' => $oversizedWriteCover,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['cover_image'])
+            ->assertJsonPath('errors.cover_image.0', 'The image must not exceed 30MB.');
+
+        $allowedEditCover = UploadedFile::fake()->image('edit-30mb-cover.png')->size(30720);
+        $this->actingAs($newsHead)->postJson("/api/officer/manage-articles/{$articleId}", [
+            'title' => 'Officer 30MB Cover Article Edited',
+            'cover_image' => $allowedEditCover,
+        ])->assertOk();
+
+        $oversizedEditCover = UploadedFile::fake()->image('oversized-edit.png')->size(30721);
+        $this->actingAs($newsHead)->postJson("/api/officer/manage-articles/{$articleId}", [
+            'title' => 'Officer Edit Over 30MB',
+            'cover_image' => $oversizedEditCover,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['cover_image'])
+            ->assertJsonPath('errors.cover_image.0', 'The image must not exceed 30MB.');
+    }
 }

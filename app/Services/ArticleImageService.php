@@ -15,7 +15,27 @@ use Illuminate\Support\Str;
 
 class ArticleImageService
 {
+    public const COVER_MAX_MB = 30;
+    public const COVER_MAX_KB = self::COVER_MAX_MB * 1024;
+
     protected ?ImageUploadService $imageUploadService;
+
+    public static function coverValidationRule(): string
+    {
+        return 'nullable|image|mimes:jpeg,png,jpg,webp|max:' . self::COVER_MAX_KB;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function coverValidationMessages(): array
+    {
+        return [
+            'cover_image.image' => 'The cover photo must be a valid image file.',
+            'cover_image.mimes' => 'The cover photo must be a JPG, PNG, or WEBP image.',
+            'cover_image.max' => 'The image must not exceed ' . self::COVER_MAX_MB . 'MB.',
+        ];
+    }
 
     public function __construct(?ImageUploadService $imageUploadService = null)
     {

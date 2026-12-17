@@ -704,4 +704,55 @@ class StafferRoleWorkflowTest extends TestCase
         $this->assertNotNull($found);
         $this->assertStringContainsString('the-lens/staging/photos/replaced_cover.png', (string) $found['image']);
     }
+
+    public function test_staffer_submit_article_cover_upload_allows_up_to_30mb_and_rejects_above(): void
+    {
+        $draftCover = UploadedFile::fake()->image('staffer-12mb-draft.png')->size(12288);
+        $allowedCover = UploadedFile::fake()->image('staffer-30mb-cover.png')->size(30720);
+
+        $mockUploadService = Mockery::mock(ImageUploadService::class);
+        $mockUploadService->shouldReceive('uploadImage')
+            ->twice()
+            ->withArgs(fn ($file, $folder) => $file instanceof UploadedFile && $folder === 'the-lens/staging/photos')
+            ->andReturn([
+                'secure_url' => 'https://res.cloudinary.com/demo/image/upload/v3000/the-lens/staging/photos/staffer_30mb.png',
+                'public_id' => 'the-lens/staging/photos/staffer_30mb',
+                'url' => 'https://res.cloudinary.com/demo/image/upload/v3000/the-lens/staging/photos/staffer_30mb.png',
+            ]);
+        $this->app->instance(ImageUploadService::class, $mockUploadService);
+
+        $this->actingAs($this->staffer)->postJson('/api/staffer/submit-article', [
+            'title' => 'Staffer 12MB Draft Story',
+            'category_id' => $this->category->id,
+            'excerpt' => 'Draft under 30MB.',
+            'content' => '<p>Staffer draft body.</p>',
+            'status' => 'Draft',
+            'action' => 'draft',
+            'cover_image' => $draftCover,
+        ])->assertOk();
+
+        $this->actingAs($this->staffer)->postJson('/api/staffer/submit-article', [
+            'title' => 'Staffer 30MB Cover Story',
+            'category_id' => $this->category->id,
+            'excerpt' => 'Staffer cover at 30MB.',
+            'content' => '<p>Staffer 30MB story body.</p>',
+            'status' => 'Pending Review',
+            'action' => 'submit',
+            'cover_image' => $allowedCover,
+        ])->assertStatus(201);
+
+        $oversizedCover = UploadedFile::fake()->image('staffer-31mb-cover.png')->size(30721);
+        $this->actingAs($this->staffer)->postJson('/api/staffer/submit-article', [
+            'title' => 'Staffer Over 30MB Cover Story',
+            'category_id' => $this->category->id,
+            'excerpt' => 'Too big.',
+            'content' => '<p>Body.</p>',
+            'status' => 'Pending Review',
+            'action' => 'submit',
+            'cover_image' => $oversizedCover,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['cover_image'])
+            ->assertJsonPath('errors.cover_image.0', 'The image must not exceed 30MB.');
+    }
 }
