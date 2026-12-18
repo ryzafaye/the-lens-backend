@@ -397,7 +397,7 @@ class StafferController extends Controller
         Article::clearArticleCaches($article);
 
         if (!$isDraft) {
-            app(\App\Services\ArticleNotificationService::class)->notifyOfficersPendingApproval($article, $staffer);
+            defer(fn () => app(\App\Services\ArticleNotificationService::class)->notifyOfficersPendingApproval($article, $staffer));
         }
 
         return response()->json([

@@ -935,7 +935,7 @@ class OfficerController extends Controller
         /** @var User|null $approverUser */
         $approverUser = $request->user() ?? Auth::user();
         if ($approverUser) {
-            app(\App\Services\ArticleNotificationService::class)->notifyStafferArticlePublished($article, $approverUser);
+            defer(fn () => app(\App\Services\ArticleNotificationService::class)->notifyStafferArticlePublished($article, $approverUser));
         }
 
         return response()->json([
@@ -978,7 +978,7 @@ class OfficerController extends Controller
         /** @var User|null $reviewerUser */
         $reviewerUser = $request->user() ?? Auth::user();
         if ($reviewerUser) {
-            app(\App\Services\ArticleNotificationService::class)->notifyStafferNeedsRevision($article, $reviewerUser, $remarks);
+            defer(fn () => app(\App\Services\ArticleNotificationService::class)->notifyStafferNeedsRevision($article, $reviewerUser, $remarks));
         }
 
         return response()->json([
