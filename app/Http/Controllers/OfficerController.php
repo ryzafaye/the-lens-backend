@@ -1352,6 +1352,7 @@ class OfficerController extends Controller
         ) {
             $existingHolders = User::where('role_id', $validated['role_id'])
                 ->where('id', '!=', $account->id)
+                ->where('id', '!=', Auth::id())
                 ->where(function ($q) {
                     $q->whereNull('account_status')
                       ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
