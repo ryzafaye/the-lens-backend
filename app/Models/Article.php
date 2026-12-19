@@ -25,6 +25,8 @@ class Article extends Model
         'category_id',
         'excerpt',
         'content',
+        'body_storage_path',
+        'search_text',
         'status',
         'is_archived',
         'archived_at',
@@ -263,10 +265,15 @@ class Article extends Model
 
     /**
      * Mutator to ensure article body content is always saved with sanitized, safe rich content in the database.
+     * Preserves NULL so migrated/S3-backed articles do not store empty strings in PostgreSQL.
      */
     public function setContentAttribute($value): void
     {
-        $this->attributes['content'] = static::cleanArticleBodyText(is_string($value) ? $value : (string)$value);
+        if ($value === null) {
+            $this->attributes['content'] = null;
+            return;
+        }
+        $this->attributes['content'] = static::cleanArticleBodyText(is_string($value) ? $value : (string) $value);
     }
 
     /**
@@ -298,6 +305,10 @@ class Article extends Model
 
         static::deleted(function (Article $article) {
             static::clearArticleCaches($article);
+        });
+
+        static::forceDeleted(function (Article $article) {
+            app(\App\Services\ArticleBodyStorageService::class)->deleteBody($article);
         });
     }
 

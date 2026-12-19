@@ -12,6 +12,7 @@ use App\Models\Category;
 use App\Models\FinancialRecord;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\ArticleBodyStorageService;
 use App\Services\ArticleImageService;
 use App\Services\FeedbackService;
 use App\Services\PerformanceReportService;
@@ -54,7 +55,8 @@ class OfficerController extends Controller
     ];
 
     public function __construct(
-        protected ArticleImageService $imageService
+        protected ArticleImageService $imageService,
+        protected ArticleBodyStorageService $bodyStorage
     ) {}
 
     public function dashboard(): JsonResponse
@@ -458,7 +460,14 @@ class OfficerController extends Controller
                 ->whereRaw('LOWER(status) = ?', ['draft'])
                 ->find($draftId);
             if ($draftModel) {
-                $editingDraft = $this->formatArticleSummary($draftModel, true);
+                try {
+                    $editingDraft = $this->formatArticleSummary($draftModel, true);
+                } catch (\Throwable $e) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Unable to load draft content from storage. Please try again.',
+                    ], 503);
+                }
             }
         }
 
@@ -476,9 +485,18 @@ class OfficerController extends Controller
             ->with(['category', 'user.role', 'authors.role', 'approver:id,full_name', 'coverImage.uploader'])
             ->findOrFail($id);
 
+        try {
+            $formatted = $this->formatArticleSummary($article, true);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to load article content from storage. Please try again.',
+            ], 503);
+        }
+
         return response()->json([
             'success' => true,
-            'article' => $this->formatArticleSummary($article, true),
+            'article' => $formatted,
         ]);
     }
 
@@ -536,33 +554,45 @@ class OfficerController extends Controller
                 ->find($incomingId);
         }
 
-        if ($article) {
-            $article->update([
-                'user_id' => $primaryAuthorId,
-                'created_by' => $article->created_by ?? $officer->id,
-                'category_id' => (int) $validated['category_id'],
-                'title' => (string) $validated['title'],
-                'excerpt' => (string) ($validated['excerpt'] ?? ''),
-                'content' => $cleanContent,
-                'status' => $targetStatus,
-                'is_archived' => false,
-                'published_at' => $isDraft ? $article->published_at : ($article->published_at ?? now()),
-                'remarks' => null,
-            ]);
-        } else {
-            $article = Article::create([
-                'user_id' => $primaryAuthorId,
-                'created_by' => $officer->id,
-                'category_id' => (int) $validated['category_id'],
-                'title' => (string) $validated['title'],
-                'excerpt' => (string) ($validated['excerpt'] ?? ''),
-                'content' => $cleanContent,
-                'status' => $targetStatus,
-                'is_archived' => false,
-                'published_at' => $isDraft ? null : now(),
-                'views' => 0,
-                'shares' => 0,
-            ]);
+        try {
+            $article = DB::transaction(function () use ($article, $primaryAuthorId, $officer, $validated, $cleanContent, $targetStatus, $isDraft) {
+                if ($article) {
+                    $article->update([
+                        'user_id' => $primaryAuthorId,
+                        'created_by' => $article->created_by ?? $officer->id,
+                        'category_id' => (int) $validated['category_id'],
+                        'title' => (string) $validated['title'],
+                        'excerpt' => (string) ($validated['excerpt'] ?? ''),
+                        'status' => $targetStatus,
+                        'is_archived' => false,
+                        'published_at' => $isDraft ? $article->published_at : ($article->published_at ?? now()),
+                        'remarks' => null,
+                    ]);
+                } else {
+                    $article = Article::create([
+                        'user_id' => $primaryAuthorId,
+                        'created_by' => $officer->id,
+                        'category_id' => (int) $validated['category_id'],
+                        'title' => (string) $validated['title'],
+                        'excerpt' => (string) ($validated['excerpt'] ?? ''),
+                        'content' => null,
+                        'status' => $targetStatus,
+                        'is_archived' => false,
+                        'published_at' => $isDraft ? null : now(),
+                        'views' => 0,
+                        'shares' => 0,
+                    ]);
+                }
+
+                $this->bodyStorage->saveBody($article, $cleanContent);
+
+                return $article;
+            });
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to save article content to storage. Please try again.',
+            ], 503);
         }
 
         $article->syncAuthors($authorIds->all());
@@ -609,7 +639,7 @@ class OfficerController extends Controller
             'message' => $isDraft
                 ? 'Draft saved successfully.'
                 : 'Article published directly and is now live on the site.',
-            'article' => $this->formatArticleSummary($article),
+            'article' => $this->formatArticleSummary($article, true, $cleanContent),
         ], $isDraft ? 200 : 201);
     }
 
@@ -801,7 +831,14 @@ class OfficerController extends Controller
     public function updateArticle(Request $request, int|string $id): JsonResponse
     {
         $article = Article::withTrashed()->findOrFail($id);
-        $this->applyArticleEdits($request, $article);
+        try {
+            $savedBody = $this->applyArticleEdits($request, $article);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to save article content to storage. Please try again.',
+            ], 503);
+        }
 
         if ($request->has('is_featured') && !$article->trashed()) {
             $wantsFeatured = $request->boolean('is_featured');
@@ -824,7 +861,7 @@ class OfficerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Article updated successfully.',
-            'article' => $this->formatArticleSummary($article),
+            'article' => $this->formatArticleSummary($article, true, $savedBody),
         ]);
     }
 
@@ -894,7 +931,14 @@ class OfficerController extends Controller
     public function updateStafferSubmission(Request $request, int|string $id): JsonResponse
     {
         $article = Article::whereRaw('LOWER(status) = ?', ['pending review'])->findOrFail($id);
-        $this->applyArticleEdits($request, $article);
+        try {
+            $savedBody = $this->applyArticleEdits($request, $article);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to save article content to storage. Please try again.',
+            ], 503);
+        }
 
         ActivityLog::logAction($request->user()?->id ?? Auth::id(), 'Edited Manuscript', $article);
         Article::clearArticleCaches($article);
@@ -903,7 +947,7 @@ class OfficerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Staffer submission updated.',
-            'article' => $this->formatArticleSummary($article),
+            'article' => $this->formatArticleSummary($article, true, $savedBody),
         ]);
     }
 
@@ -911,9 +955,17 @@ class OfficerController extends Controller
     {
         $article = Article::whereRaw('LOWER(status) = ?', ['pending review'])->findOrFail($id);
         $approverId = (int) ($request->user()?->id ?? Auth::id());
+        $savedBody = null;
 
-        if ($request->filled('title') || $request->has('excerpt') || $request->has('content') || $request->filled('category_id') || $request->filled('category') || $request->hasFile('cover_image')) {
-            $this->applyArticleEdits($request, $article);
+        if ($request->filled('title') || $request->has('excerpt') || $request->has('content') || $request->has('body') || $request->filled('category_id') || $request->filled('category') || $request->hasFile('cover_image')) {
+            try {
+                $savedBody = $this->applyArticleEdits($request, $article);
+            } catch (\RuntimeException $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to save article content to storage. Please try again.',
+                ], 503);
+            }
         }
 
         $article->status = 'Published';
@@ -941,7 +993,7 @@ class OfficerController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Staffer submission approved and published.',
-            'article' => $this->formatArticleSummary($article),
+            'article' => $this->formatArticleSummary($article, true, $savedBody),
         ]);
     }
 
@@ -1567,7 +1619,7 @@ class OfficerController extends Controller
         }
     }
 
-    protected function applyArticleEdits(Request $request, Article $article): void
+    protected function applyArticleEdits(Request $request, Article $article): ?string
     {
         $request->validate([
             'title' => 'sometimes|required|string|max:255',
@@ -1585,30 +1637,38 @@ class OfficerController extends Controller
             'author_ids.*' => 'integer|exists:users,id',
         ], ArticleImageService::coverValidationMessages());
 
-        if ($request->filled('title')) {
-            $article->title = (string) $request->input('title');
-            $article->slug = Str::slug((string) $request->input('title'));
-        }
-        if ($request->has('excerpt')) {
-            $article->excerpt = Article::cleanArticleBodyText((string) $request->input('excerpt'));
-        }
-        if ($request->has('content') || $request->has('body')) {
-            $article->content = Article::cleanArticleBodyText((string) ($request->input('content') ?? $request->input('body')));
-        }
-        if ($request->filled('category_id')) {
-            $article->category_id = (int) $request->input('category_id');
-        } elseif ($request->filled('category')) {
-            $catInput = trim((string) $request->input('category'));
-            $cat = Category::where('name', $catInput)
-                ->orWhere('slug', Str::slug($catInput))
-                ->orWhere('name', 'like', "%{$catInput}%")
-                ->first();
-            if ($cat) {
-                $article->category_id = $cat->id;
-            }
-        }
+        $hasBodyUpdate = $request->has('content') || $request->has('body');
+        $cleanBody = $hasBodyUpdate
+            ? Article::cleanArticleBodyText((string) ($request->input('content') ?? $request->input('body')))
+            : null;
 
-        $article->save();
+        DB::transaction(function () use ($request, $article, $hasBodyUpdate, $cleanBody) {
+            if ($request->filled('title')) {
+                $article->title = (string) $request->input('title');
+                $article->slug = Str::slug((string) $request->input('title'));
+            }
+            if ($request->has('excerpt')) {
+                $article->excerpt = Article::cleanArticleBodyText((string) $request->input('excerpt'));
+            }
+            if ($request->filled('category_id')) {
+                $article->category_id = (int) $request->input('category_id');
+            } elseif ($request->filled('category')) {
+                $catInput = trim((string) $request->input('category'));
+                $cat = Category::where('name', $catInput)
+                    ->orWhere('slug', Str::slug($catInput))
+                    ->orWhere('name', 'like', "%{$catInput}%")
+                    ->first();
+                if ($cat) {
+                    $article->category_id = $cat->id;
+                }
+            }
+
+            $article->save();
+
+            if ($hasBodyUpdate) {
+                $this->bodyStorage->saveBody($article, (string) $cleanBody);
+            }
+        });
 
         if ($request->has('author_ids') || $request->filled('author_id')) {
             $authorIds = collect($request->input('author_ids', []))
@@ -1651,6 +1711,8 @@ class OfficerController extends Controller
         } elseif ($coverUploaderId !== null || $coverTitle !== null || $hasCoverCredit) {
             $this->imageService->updateCoverMetadata($article, $coverUploaderId, $coverTitle, $coverCredit, $hasCoverCredit);
         }
+
+        return $cleanBody;
     }
 
     protected function setFeaturedHeadlineState(Article $article, bool $featured): void
@@ -1666,7 +1728,7 @@ class OfficerController extends Controller
         });
     }
 
-    protected function formatArticleSummary(Article $article, bool $includeBody = true): array
+    protected function formatArticleSummary(Article $article, bool $includeBody = true, ?string $preloadedBody = null): array
     {
         $isTrashed = method_exists($article, 'trashed') && $article->trashed();
         $isArchived = !$isTrashed && $article->isEffectivelyArchived();
@@ -1699,7 +1761,7 @@ class OfficerController extends Controller
 
         $anchorDate = $article->published_at ?? $article->updated_at ?? $article->created_at;
 
-        $rawBody = $includeBody ? (string) ($article->content ?? '') : '';
+        $rawBody = $includeBody ? ($preloadedBody ?? $this->bodyStorage->getBody($article)) : '';
         $resolvedAuthors = $article->resolvedAuthors();
 
         return [

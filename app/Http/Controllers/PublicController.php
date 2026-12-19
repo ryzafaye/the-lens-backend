@@ -8,6 +8,7 @@ use App\Models\Article;
 use App\Models\Category;
 use App\Models\Feedback;
 use App\Models\User;
+use App\Services\ArticleBodyStorageService;
 use App\Services\ContentModerationService;
 use App\Services\FeedbackService;
 use App\Services\PublicationOfficerService;
@@ -21,6 +22,10 @@ use Illuminate\Validation\ValidationException;
 
 class PublicController extends Controller
 {
+    public function __construct(
+        protected ArticleBodyStorageService $bodyStorage
+    ) {}
+
     /**
      * Standard columns to select for list views, excluding heavy body/content fields.
      */
@@ -314,7 +319,8 @@ class PublicController extends Controller
             $articlesQuery->where(function ($q) use ($lower) {
                 $q->whereRaw('LOWER(title) LIKE ?', ["%{$lower}%"])
                   ->orWhereRaw('LOWER(excerpt) LIKE ?', ["%{$lower}%"])
-                  ->orWhereRaw('LOWER(content) LIKE ?', ["%{$lower}%"])
+                  ->orWhereRaw("LOWER(COALESCE(search_text, '')) LIKE ?", ["%{$lower}%"])
+                  ->orWhereRaw("LOWER(COALESCE(content, '')) LIKE ?", ["%{$lower}%"])
                   ->orWhereHas('user', fn ($u) => $u->whereRaw('LOWER(full_name) LIKE ?', ["%{$lower}%"]))
                   ->orWhereHas('authors', fn ($u) => $u->whereRaw('LOWER(full_name) LIKE ?', ["%{$lower}%"]))
                   ->orWhereHas('category', fn ($c) => $c->whereRaw('LOWER(name) LIKE ?', ["%{$lower}%"]));
@@ -637,11 +643,19 @@ class PublicController extends Controller
             $relatedArticles = $relatedArticles->concat($backfill);
         }
 
-        $plainText = trim(html_entity_decode(strip_tags($article->content ?: $article->excerpt ?: ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        try {
+            $storedBody = $this->bodyStorage->getBody($article);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Article content is temporarily unavailable. Please try again shortly.',
+            ], 503);
+        }
+
+        $plainText = trim(html_entity_decode(strip_tags($storedBody ?: $article->excerpt ?: ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $words = str_word_count($plainText);
         $readingTime = max(1, (int) ceil($words / 200));
 
-        $raw = $article->content ?: $article->excerpt ?: '';
+        $raw = $storedBody ?: $article->excerpt ?: '';
         $cleanContent = preg_replace('/<script\b[^>]*>(.*?)<\/script>/is', '', $raw);
         $cleanContent = preg_replace('/<iframe\b[^>]*>(.*?)<\/iframe>/is', '', $cleanContent);
         if (!preg_match('/<(?:p|div|h[1-6]|ul|ol|blockquote)\b/i', $cleanContent)) {

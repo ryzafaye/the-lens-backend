@@ -8,12 +8,14 @@ use App\Models\ActivityLog;
 use App\Models\Article;
 use App\Models\Category;
 use App\Models\User;
+use App\Services\ArticleBodyStorageService;
 use App\Services\ArticleImageService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class StafferController extends Controller
 {
@@ -37,7 +39,8 @@ class StafferController extends Controller
     ];
 
     public function __construct(
-        protected ArticleImageService $imageService
+        protected ArticleImageService $imageService,
+        protected ArticleBodyStorageService $bodyStorage
     ) {}
 
     public function dashboard(?Request $request = null): JsonResponse
@@ -115,7 +118,7 @@ class StafferController extends Controller
             : $sixMonthsStartManila->format('M Y') . ' – ' . $nowManila->format('M Y');
 
         $recentRows = Article::with(['category:id,name', 'authors:id,full_name', 'coverImage:id,article_id,file_url,is_cover,title,uploader_id'])
-            ->select(array_merge(self::LIST_COLUMNS, ['content']))
+            ->select(self::LIST_COLUMNS)
             ->where('user_id', $user->id)
             ->latest('updated_at')
             ->take(5)
@@ -124,11 +127,11 @@ class StafferController extends Controller
         $revisionIds = $this->resolveRevisionArticleIds($recentRows);
 
         $recentSubmissions = $recentRows
-            ->map(fn (Article $art) => $this->formatSubmission($art, true, isset($revisionIds[(int) $art->id])))
+            ->map(fn (Article $art) => $this->formatSubmission($art, false, isset($revisionIds[(int) $art->id])))
             ->values();
 
         $mostViewedThisMonth = Article::with(['category:id,name', 'authors:id,full_name', 'coverImage:id,article_id,file_url,is_cover,title,uploader_id'])
-            ->select(array_merge(self::LIST_COLUMNS, ['content']))
+            ->select(self::LIST_COLUMNS)
             ->where('user_id', $user->id)
             ->whereRaw("LOWER(status) = 'published'")
             ->where('is_archived', false)
@@ -137,7 +140,7 @@ class StafferController extends Controller
             ->orderByDesc('id')
             ->limit(5)
             ->get()
-            ->map(fn (Article $art) => $this->formatSubmission($art, true))
+            ->map(fn (Article $art) => $this->formatSubmission($art, false))
             ->values();
 
         return response()->json([
@@ -236,7 +239,14 @@ class StafferController extends Controller
                 ], 403);
             }
             $draftRevIds = $this->resolveRevisionArticleIds(collect([$draft]));
-            $editingDraft = $this->formatSubmission($draft, true, isset($draftRevIds[(int) $draft->id]));
+            try {
+                $editingDraft = $this->formatSubmission($draft, true, isset($draftRevIds[(int) $draft->id]));
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unable to load draft content from storage. Please try again.',
+                ], 503);
+            }
         }
 
         return response()->json([
@@ -244,6 +254,42 @@ class StafferController extends Controller
             'users' => $users,
             'drafts' => $drafts,
             'editingDraft' => $editingDraft,
+        ]);
+    }
+
+    public function showArticle(int|string $id): JsonResponse
+    {
+        $article = Article::with(['category', 'user', 'authors:id,full_name', 'coverImage.uploader'])
+            ->find($id);
+
+        if (!$article) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Article not found.',
+            ], 404);
+        }
+
+        if ((int) $article->user_id !== (int) Auth::id()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You can only view your own articles.',
+            ], 403);
+        }
+
+        $revIds = $this->resolveRevisionArticleIds(collect([$article]));
+
+        try {
+            $formatted = $this->formatSubmission($article, true, isset($revIds[(int) $article->id]));
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to load article content from storage. Please try again.',
+            ], 503);
+        }
+
+        return response()->json([
+            'success' => true,
+            'article' => $formatted,
         ]);
     }
 
@@ -336,29 +382,41 @@ class StafferController extends Controller
             $article = $existing;
         }
 
-        if ($article) {
-            $article->update([
-                'category_id' => (int) $validated['category_id'],
-                'title' => (string) $validated['title'],
-                'excerpt' => (string) ($validated['excerpt'] ?? ''),
-                'content' => $cleanContent,
-                'status' => $targetStatus,
-                'is_archived' => false,
-                'remarks' => null,
-            ]);
-        } else {
-            $article = Article::create([
-                'user_id' => $staffer->id,
-                'created_by' => $staffer->id,
-                'category_id' => (int) $validated['category_id'],
-                'title' => (string) $validated['title'],
-                'excerpt' => (string) ($validated['excerpt'] ?? ''),
-                'content' => $cleanContent,
-                'status' => $targetStatus,
-                'is_archived' => false,
-                'views' => 0,
-                'shares' => 0,
-            ]);
+        try {
+            $article = DB::transaction(function () use ($article, $staffer, $validated, $cleanContent, $targetStatus) {
+                if ($article) {
+                    $article->update([
+                        'category_id' => (int) $validated['category_id'],
+                        'title' => (string) $validated['title'],
+                        'excerpt' => (string) ($validated['excerpt'] ?? ''),
+                        'status' => $targetStatus,
+                        'is_archived' => false,
+                        'remarks' => null,
+                    ]);
+                } else {
+                    $article = Article::create([
+                        'user_id' => $staffer->id,
+                        'created_by' => $staffer->id,
+                        'category_id' => (int) $validated['category_id'],
+                        'title' => (string) $validated['title'],
+                        'excerpt' => (string) ($validated['excerpt'] ?? ''),
+                        'content' => null,
+                        'status' => $targetStatus,
+                        'is_archived' => false,
+                        'views' => 0,
+                        'shares' => 0,
+                    ]);
+                }
+
+                $this->bodyStorage->saveBody($article, $cleanContent);
+
+                return $article;
+            });
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to save article content to storage. Please try again.',
+            ], 503);
         }
 
         $article->syncAuthors($resolvedAuthorIds);
@@ -405,7 +463,7 @@ class StafferController extends Controller
             'message' => $isDraft
                 ? 'Draft saved successfully.'
                 : 'Article submitted and is now Pending Review.',
-            'article' => $this->formatSubmission($article),
+            'article' => $this->formatSubmission($article, true, false, $cleanContent),
         ], $isDraft ? 200 : 201);
     }
 
@@ -450,6 +508,7 @@ class StafferController extends Controller
         }
 
         $rows = Article::with(['category', 'user', 'authors:id,full_name', 'coverImage.uploader'])
+            ->select(self::LIST_COLUMNS)
             ->where('user_id', Auth::id())
             ->latest('updated_at')
             ->get();
@@ -457,7 +516,7 @@ class StafferController extends Controller
         $revisionIds = $this->resolveRevisionArticleIds($rows);
 
         $submissions = $rows
-            ->map(fn (Article $art) => $this->formatSubmission($art, true, isset($revisionIds[(int) $art->id])))
+            ->map(fn (Article $art) => $this->formatSubmission($art, false, isset($revisionIds[(int) $art->id])))
             ->values();
 
         $statusFilter = strtolower(trim((string) ($request->query('status') ?? $request->query('tab') ?? '')));
@@ -570,7 +629,7 @@ class StafferController extends Controller
         return null;
     }
 
-    protected function formatSubmission(Article $article, bool $includeBody = true, bool $isReturnedForRevision = false): array
+    protected function formatSubmission(Article $article, bool $includeBody = true, bool $isReturnedForRevision = false, ?string $preloadedBody = null): array
     {
         $statusLower = strtolower(trim((string) $article->status));
         $canEdit = $statusLower === 'draft' || str_contains($statusLower, 'revision');
@@ -585,7 +644,7 @@ class StafferController extends Controller
             'category' => $article->category?->name ?? 'General',
             'category_id' => (int) $article->category_id,
             'excerpt' => (string) ($article->excerpt ?? ''),
-            'content' => $includeBody ? (string) ($article->content ?? '') : '',
+            'content' => $includeBody ? ($preloadedBody ?? $this->bodyStorage->getBody($article)) : '',
             'status' => $article->isEffectivelyArchived() ? 'Archived' : (string) $article->status,
             'isForRevision' => $isForRevision,
             'remarks' => $article->remarks,

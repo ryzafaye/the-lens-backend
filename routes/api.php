@@ -100,6 +100,7 @@ Route::middleware(['web', 'auth', 'active'])->group(function () {
         Route::get('submit-article', [StafferController::class, 'submitArticle']);
         Route::post('submit-article', [StafferController::class, 'storeArticle'])->middleware('throttle:public-forms');
         Route::delete('drafts/{id}', [StafferController::class, 'destroyDraft']);
+        Route::get('articles/{id}', [StafferController::class, 'showArticle']);
         Route::get('my-submissions', [StafferController::class, 'mySubmissions']);
         Route::get('profile-settings', [StafferController::class, 'profileSettings']);
     });
