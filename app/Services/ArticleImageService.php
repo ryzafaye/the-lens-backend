@@ -112,6 +112,46 @@ class ArticleImageService
     }
 
     /**
+     * Resolve normalized file extension (jpg, png, webp, etc.) for storage in article_images.file_type.
+     */
+    public static function resolveFileType(UploadedFile|string $fileOrData, ?string $uploadedUrl = null): string
+    {
+        $ext = '';
+
+        if ($fileOrData instanceof UploadedFile) {
+            $ext = strtolower((string) ($fileOrData->getClientOriginalExtension() ?: $fileOrData->extension() ?: ''));
+            if ($ext === '') {
+                $mime = strtolower((string) ($fileOrData->getMimeType() ?: $fileOrData->getClientMimeType() ?: ''));
+                $ext = match ($mime) {
+                    'image/jpeg', 'image/jpg' => 'jpg',
+                    'image/png' => 'png',
+                    'image/webp' => 'webp',
+                    'image/gif' => 'gif',
+                    'image/svg+xml' => 'svg',
+                    default => '',
+                };
+            }
+        } elseif (is_string($fileOrData) && preg_match('/^data:image\/([a-z0-9.+-]+);base64,/i', $fileOrData, $m)) {
+            $ext = strtolower($m[1]);
+        }
+
+        if ($ext === '' && !empty($uploadedUrl)) {
+            $path = parse_url($uploadedUrl, PHP_URL_PATH);
+            if (is_string($path)) {
+                $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+            }
+        }
+
+        if ($ext === 'jpeg') {
+            $ext = 'jpg';
+        } elseif ($ext === 'svg+xml') {
+            $ext = 'svg';
+        }
+
+        return in_array($ext, ['jpg', 'png', 'webp', 'gif', 'svg'], true) ? $ext : 'jpg';
+    }
+
+    /**
      * Directly upload and attach a cover image to an article.
      */
     public function storeApprovedCoverForArticle(
@@ -124,6 +164,7 @@ class ArticleImageService
         ?string $credit = null
     ): ArticleImage {
         $uploaded = $this->uploadAsset($fileOrData, 'photo');
+        $fileType = self::resolveFileType($fileOrData, $uploaded['file_url']);
 
         ArticleImage::where('article_id', $article->id)
             ->where('is_cover', true)
@@ -143,8 +184,7 @@ class ArticleImageService
             'approved_by' => $approvedById,
             'title' => $cleanTitle !== '' ? $cleanTitle : ($article->title ?: 'Article Cover'),
             'credit' => $cleanCredit !== '' ? $cleanCredit : null,
-            'image_type' => 'photo',
-            'status' => $status,
+            'file_type' => $fileType,
             'file_url' => $uploaded['file_url'],
             'public_id' => $uploaded['public_id'],
             'is_cover' => true,

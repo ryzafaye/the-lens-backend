@@ -68,7 +68,7 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $this->assertNotNull($article->published_at);
         $this->assertNotNull($article->coverImage);
         $this->assertTrue((bool) $article->coverImage->is_cover);
-        $this->assertSame('approved', $article->coverImage->status);
+        $this->assertSame('png', $article->coverImage->file_type);
         $this->assertNull($article->coverImage->approved_by);
     }
 
@@ -248,7 +248,7 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $article = Article::where('title', 'Staffer Story With Photo')->firstOrFail();
         $image = $article->coverImage()->firstOrFail();
         $this->assertNull($article->approved_by);
-        $this->assertSame('pending', $image->status);
+        $this->assertSame('png', $image->file_type);
         $this->assertNull($image->approved_by);
 
         $approveRes = $this->actingAs($eic)->postJson("/api/officer/staffer-submissions/{$article->id}/publish");
@@ -263,7 +263,6 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $this->assertSame('Published', $article->status);
         $this->assertSame($eic->id, (int) $article->approved_by);
         $this->assertSame($eic->full_name, $article->approver?->full_name);
-        $this->assertSame('approved', $image->status);
         $this->assertSame($eic->id, (int) $image->approved_by);
         $this->assertSame($eic->full_name, $image->approver?->full_name);
 
@@ -293,7 +292,6 @@ class Phase1SimplifiedWorkflowTest extends TestCase
         $second->refresh();
         $secondImage->refresh();
         $this->assertSame($newsHead->id, (int) $second->approved_by);
-        $this->assertSame('approved', $secondImage->status);
         $this->assertSame($newsHead->id, (int) $secondImage->approved_by);
     }
 

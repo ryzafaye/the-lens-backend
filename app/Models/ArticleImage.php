@@ -31,12 +31,10 @@ class ArticleImage extends Model
         'credit',
         'uploader_id',
         'approved_by',
-        'image_type',
-        'status',
+        'file_type',
         'file_url',
         'public_id',
         'is_cover',
-        'remarks',
     ];
 
     /**
@@ -101,83 +99,6 @@ class ArticleImage extends Model
         }
 
         return $this->uploader?->full_name ?? 'Editorial Contributor';
-    }
-
-    /**
-     * Scope: Photos only.
-     */
-    public function scopePhotos(Builder $query): Builder
-    {
-        return $query->where('image_type', 'photo');
-    }
-
-    /**
-     * Scope: Cartoons only.
-     */
-    public function scopeCartoons(Builder $query): Builder
-    {
-        return $query->where('image_type', 'cartoon');
-    }
-
-    /**
-     * Scope: Graphics / Pubmats only.
-     */
-    public function scopeGraphics(Builder $query): Builder
-    {
-        return $query->where('image_type', 'graphic');
-    }
-
-    /**
-     * Scope: Pending Section Head review.
-     */
-    public function scopePendingHead(Builder $query): Builder
-    {
-        return $query->whereIn('status', ['pending', 'pending_head', 'Pending with Head', 'Pending Review', 'revision_head', 'For Head Revision']);
-    }
-
-    /**
-     * Scope: Pending Editor-in-Chief review.
-     */
-    public function scopePendingEic(Builder $query): Builder
-    {
-        return $query->whereIn('status', ['pending_eic', 'Pending EIC Review']);
-    }
-
-    /**
-     * Scope: Approved artwork for MPC covers library.
-     */
-    public function scopeApproved(Builder $query): Builder
-    {
-        return $query->whereIn('status', [
-            'approved',
-            'Approved',
-            'published',
-            'Published',
-            'EIC Approved',
-            'eic approved',
-            'eic_approved',
-            'approved_for_mpc',
-            'Approved for MPC',
-        ]);
-    }
-
-    /**
-     * Scope: Approved visual assets available for M&PC cover assignment
-     * (not yet published and not assigned to any article).
-     */
-    public function scopeAvailableForCover(Builder $query): Builder
-    {
-        return $query->whereIn('status', [
-            'approved',
-            'Approved',
-            'EIC Approved',
-            'eic approved',
-            'eic_approved',
-            'approved_for_mpc',
-            'Approved for MPC',
-        ])
-        ->whereNull('article_id')
-        ->where('is_cover', false);
     }
 
     /**

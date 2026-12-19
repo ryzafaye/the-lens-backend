@@ -732,7 +732,7 @@ class PublicController extends Controller
                     'coverUploaderName' => $coverUploaderName,
                     'coverUploaderRole' => $article->coverImage?->uploader?->role?->role_name,
                     'coverImageTitle' => $article->coverImage?->title,
-                    'coverImageType' => $article->coverImage?->image_type,
+                    'coverImageType' => $article->coverImage?->file_type,
                     'category' => $article->category ? [
                         'id' => $article->category->id,
                         'name' => $article->category->name,

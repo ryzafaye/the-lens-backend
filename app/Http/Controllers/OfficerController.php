@@ -724,7 +724,6 @@ class OfficerController extends Controller
 
         if ($wasPendingReview && $approverId > 0) {
             ArticleImage::where('article_id', $article->id)->update([
-                'status' => 'approved',
                 'approved_by' => $approverId,
             ]);
         }
@@ -976,7 +975,6 @@ class OfficerController extends Controller
         $article->save();
 
         ArticleImage::where('article_id', $article->id)->update([
-            'status' => 'approved',
             'approved_by' => $approverId,
         ]);
 
@@ -1341,7 +1339,32 @@ class OfficerController extends Controller
                     $fail('The selected role is invalid.');
                 }
             }],
+            'deactivate_existing_role_holders' => ['nullable', 'boolean'],
         ]);
+
+        $targetRole = Role::find($validated['role_id']);
+        $deactivatedNames = [];
+
+        if (
+            $request->boolean('deactivate_existing_role_holders')
+            && $targetRole
+            && strtolower(trim((string) $targetRole->role_name)) !== 'staffer'
+        ) {
+            $existingHolders = User::where('role_id', $validated['role_id'])
+                ->where('id', '!=', $account->id)
+                ->where(function ($q) {
+                    $q->whereNull('account_status')
+                      ->orWhereRaw("LOWER(TRIM(account_status)) != 'deactivated'");
+                })
+                ->get();
+
+            foreach ($existingHolders as $holder) {
+                $holder->update(['account_status' => 'deactivated']);
+                CachedEloquentUserProvider::clearCache($holder->id);
+                ActivityLog::logAction(Auth::id(), 'Deactivated Account', $holder, "Replaced as {$targetRole->role_name}");
+                $deactivatedNames[] = $holder->full_name;
+            }
+        }
 
         $account->update([
             'role_id' => $validated['role_id'],
@@ -1352,10 +1375,16 @@ class OfficerController extends Controller
         $account->load('role');
         ActivityLog::logAction(Auth::id(), 'Updated Account Role', $account, "Role updated to {$account->role?->role_name}");
 
+        $message = "Role for {$account->full_name} updated to {$account->role->role_name}.";
+        if (!empty($deactivatedNames)) {
+            $message .= ' Previous holder deactivated.';
+        }
+
         return response()->json([
             'success' => true,
-            'message' => "Role for {$account->full_name} updated to {$account->role->role_name}.",
+            'message' => $message,
             'officer' => $this->formatAccountUser($account),
+            'deactivated_count' => count($deactivatedNames),
         ]);
     }
 

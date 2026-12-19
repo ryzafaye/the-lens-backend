@@ -477,6 +477,7 @@ class ProfileController extends Controller
             return response()->json([
                 'message' => 'Password updated successfully',
                 'user' => (new AuthController())->formatUserData($user),
+                'auth_token' => app(\App\Services\SignedAuthTokenService::class)->issue($user),
             ]);
         }
 

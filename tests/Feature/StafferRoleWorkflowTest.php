@@ -631,7 +631,7 @@ class StafferRoleWorkflowTest extends TestCase
         $coverRecord = ArticleImage::where('article_id', $draftId)->where('is_cover', true)->firstOrFail();
         $this->assertSame('https://res.cloudinary.com/demo/image/upload/v1234567/the-lens/staging/photos/staffer_draft_cover.png', $coverRecord->file_url);
         $this->assertSame('the-lens/staging/photos/staffer_draft_cover', $coverRecord->public_id);
-        $this->assertSame('pending', $coverRecord->status);
+        $this->assertSame('png', $coverRecord->file_type);
     }
 
     public function test_staffer_editing_draft_with_replaced_cover_uploads_new_cloudinary_asset(): void
@@ -652,8 +652,7 @@ class StafferRoleWorkflowTest extends TestCase
             'article_id' => $draft->id,
             'uploader_id' => $this->staffer->id,
             'title' => 'Old Cover',
-            'image_type' => 'photo',
-            'status' => 'pending',
+            'file_type' => 'png',
             'file_url' => 'https://res.cloudinary.com/demo/image/upload/v1000/the-lens/photos/old_cover.png',
             'public_id' => 'the-lens/photos/old_cover',
             'is_cover' => true,

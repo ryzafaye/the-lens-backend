@@ -125,9 +125,12 @@ class AuthController extends Controller
             $portal = $this->resolvePortal($user);
 
             if ($request->expectsJson() || $request->is('api/*')) {
+                $authToken = $user ? app(\App\Services\SignedAuthTokenService::class)->issue($user) : null;
+
                 return response()->json([
                     'message' => 'Login successful',
                     'user' => $this->formatUserData($user),
+                    'auth_token' => $authToken,
                     'csrf_token' => csrf_token(),
                     'redirect' => "/{$portal}/dashboard",
                 ]);
@@ -156,6 +159,9 @@ class AuthController extends Controller
     public function logout(Request $request)
     {
         $userId = Auth::id();
+        if ($bearer = $request->bearerToken()) {
+            app(\App\Services\SignedAuthTokenService::class)->revoke($bearer);
+        }
         Auth::logout();
         \App\Auth\CachedEloquentUserProvider::clearCache($userId);
         $request->session()->invalidate();
@@ -176,6 +182,9 @@ class AuthController extends Controller
         $user = Auth::user();
 
         if ($user && $user->isDeactivated()) {
+            if ($bearer = $request->bearerToken()) {
+                app(\App\Services\SignedAuthTokenService::class)->revoke($bearer);
+            }
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
